@@ -90,7 +90,7 @@ class SetupReplication(BaseTest):
 pxc_db = 'pxcdb'
 # Upper bound for the background load; it is killed once replication has run against it.
 # It must outlast backup + prepare + copy-back + PS startup.
-BACKGROUND_LOAD_MAX_TIME = 3600
+BACKGROUND_LOAD_MAX_TIME = 600
 LOAD_AFTER_REPLICATION_START = 30
 
 utility.test_header("Setup replication using Percona Xtrabackup")
