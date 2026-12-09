@@ -169,9 +169,12 @@ class BaseTest:
             for node in self.pxc_nodes:
                 print("node is " + node.get_socket())
 
-    def start_ps(self, my_extra=None):
+    def start_ps(self, my_extra=None, initialize: bool = True):
         """ Start Percona Server. This method will
-            perform sanity checks for PS startup
+            perform sanity checks for PS startup.
+            initialize=False keeps the existing data directory
+            (e.g. one restored from a backup) instead of
+            re-initializing it.
         """
         # Start PXC cluster for replication test
         if my_extra is not None:
@@ -184,7 +187,8 @@ class BaseTest:
             server_startup.create_config('encryption')
         else:
             server_startup.create_config()
-        server_startup.initialize_server(encryption=encryption or self.encrypt)
+        if initialize:
+            server_startup.initialize_server(encryption=encryption or self.encrypt)
         if self.__extra_config_file is not None:
             server_startup.add_myextra_configuration(self.__extra_config_file)
         self.ps_nodes = server_startup.start_server(my_extra_options)

@@ -130,7 +130,7 @@ def sysbench_pid(node: DbConnection):
 
 
 def get_mysql_version(basedir: str):
-    query = basedir + "/bin/mysqld --version 2>&1 | grep -oe '[0-9]\.[0-9][\.0-9]*' | head -n1"
+    query = basedir + r"/bin/mysqld --version 2>&1 | grep -oe '[0-9]\.[0-9][\.0-9]*' | head -n1"
     return os.popen(query).read().rstrip()
 
 
@@ -182,7 +182,7 @@ class Utility:
         # point to a valid mysqld binary, instead of raising, so callers
         # that don't actually need this basedir aren't affected.
         version_info = os.popen(basedir + "/bin/mysqld --version 2>&1 "
-                                          "| grep -oe '[0-9]\.[0-9][\.0-9]*' | head -n1").read().strip()
+                                          r"| grep -oe '[0-9]\.[0-9][\.0-9]*' | head -n1").read().strip()
         parts = version_info.split('.')
         if len(parts) < 3 or not all(part.isdigit() for part in parts[:3]):
             return ""
@@ -265,6 +265,41 @@ class Utility:
             self.check_testcase(1, "Replica SQL thread is not running, check replica status")
         else:
             self.check_testcase(0, "Replica SQL thread is running fine")
+
+    def wait_for_replica_catchup(self, source_node: DbConnection, replica_node: DbConnection, version: str,
+                                 channel: str = '', timeout: int = 300):
+        """ Wait until the replica's SQL thread has applied everything the
+            source has binlogged so far. Fails the test if the applier stops
+            (e.g. an event references data the replica doesn't have) or
+            doesn't catch up within timeout seconds.
+        """
+        if channel == 'none':
+            channel = ""
+        if int(version) >= int("080200"):
+            status_cmd = "SHOW BINARY LOG STATUS"
+        else:
+            status_cmd = "SHOW MASTER STATUS"
+        source_file = source_node.get_column_value(status_cmd, "File")
+        source_pos = source_node.get_column_value(status_cmd, "Position")
+        if int(version) >= int("080026"):
+            wait_func = "SOURCE_POS_WAIT"
+        else:
+            wait_func = "MASTER_POS_WAIT"
+        wait_query = (f"SELECT {wait_func}('{source_file}', {source_pos}, {timeout}, '{channel}')")
+        if self.debug == 'YES':
+            print(wait_query)
+        # NULL: SQL thread not running / stopped with an error; -1: timed out.
+        wait_result = replica_node.execute_get_value(wait_query)
+        if wait_result is None or int(wait_result) < 0:
+            print(wait_func + " returned " + str(wait_result) + " waiting for " + source_file + ":" +
+                  str(source_pos))
+            if int(version) >= int("050700"):
+                print(replica_node.execute_get_values(
+                    "SELECT * FROM performance_schema.replication_applier_status_by_worker "
+                    "where channel_name='" + channel + "'"))
+            self.check_testcase(1, "Replica caught up with source")
+        else:
+            self.check_testcase(0, "Replica caught up with source")
 
     def invoke_replication(self, source_node: DbConnection, replica_node: DbConnection,
                            repl_mode: RplType, channel_name: str = None,
