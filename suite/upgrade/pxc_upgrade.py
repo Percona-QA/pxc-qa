@@ -73,7 +73,7 @@ class PXCUpgrade(BaseTest):
                 node_to_add_load = self.node1
             else:
                 node_to_add_load = None
-            cnf_replace = {"wsrep_slave_threads": "30"}
+            cnf_replace = {"wsrep_applier_threads": "30"}
             # 'readwrite_sst' deliberately exhausts gcache so the joining
             # node falls back to a full SST under active load - same kind
             # of cross-version SST + post-processing (mysql_upgrade-

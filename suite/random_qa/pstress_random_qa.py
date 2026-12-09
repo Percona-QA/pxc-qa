@@ -32,7 +32,7 @@ class RandomPstressQA(BaseTest):
             queries = ["drop database if exists test", "create database test"]
             self.node1.execute_queries(queries)
             utility_cmd.pstress_run(socket=self.node1.get_socket(), db=db, seed=seed, tables=table,
-                                    threads=table, records=record, pstress_extra=pstress_extra,
+                                    threads=thread, records=record, pstress_extra=pstress_extra,
                                     workdir=workdir)
 
 

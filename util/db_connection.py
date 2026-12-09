@@ -50,6 +50,9 @@ class DbConnection:
             'host': self.__host,
             'user': self.__user,
             'connection_timeout': CONNECTION_TIMEOUT,
+            # mysql.connector defaults to autocommit=False, which silently rolls back
+            # any DML not followed by an explicit commit when the connection closes.
+            'autocommit': True,
         }
         if QUERY_TIMEOUT_SUPPORTED:
             connect_kwargs['read_timeout'] = query_timeout
@@ -130,7 +133,7 @@ class DbConnection:
             if connection is not None:
                 print("not closing existing connection")
 
-    def execute_queries(self, queries: list[str], log_queries=True, commit=False):
+    def execute_queries(self, queries: list[str], log_queries=True):
         cnx = None
         try:
             if self.__debug == 'YES' and log_queries:
@@ -141,8 +144,6 @@ class DbConnection:
             cursor = cnx.cursor(buffered=True)
             for query in queries:
                 self._execute(cursor, query)
-            if commit:
-                cnx.commit()
         finally:
             if cnx is not None and cnx.is_connected():
                 cnx.close()
