@@ -77,11 +77,14 @@ class SetupReplication(BaseTest):
         except QueryExecutionError as query_error:
             print(str(query_error))
             row_count = -1
-        expected = int(SYSBENCH_NORMAL_TABLE_SIZE)
-        if row_count != expected:
-            print("Expected " + str(expected) + " rows in " + test_db + ".sbtest1 on restored node, found "
-                  + str(row_count))
-        utility_cmd.check_testcase(0 if row_count == expected else 1, "PS node holds data restored from backup")
+        # The count can only grow from the prepared table size: with wsrep_auto_increment_control
+        # the prepared ids are spread over 1..(table_size * cluster size), so the background load's
+        # "DELETE id=X; INSERT id=X" (X <= table_size) often deletes nothing and adds a row.
+        expected_min = int(SYSBENCH_NORMAL_TABLE_SIZE)
+        if row_count < expected_min:
+            print("Expected at least " + str(expected_min) + " rows in " + test_db +
+                  ".sbtest1 on restored node, found " + str(row_count))
+        utility_cmd.check_testcase(0 if row_count >= expected_min else 1, "PS node holds data restored from backup")
 
 
 pxc_db = 'pxcdb'
