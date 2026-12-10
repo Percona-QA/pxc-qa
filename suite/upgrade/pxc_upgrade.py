@@ -16,14 +16,17 @@ class PXCUpgrade(BaseTest):
     def __init__(self):
         super().__init__(vers=Version.LOWER)
 
-    def join_higher_version_node(self):
+    def join_higher_version_node(self, node_sync_timeout: int = pxc_startup.DEFAULT_SERVER_UP_TIMEOUT):
         # Start PXC cluster for upgrade test
         # SST post-processing (mysql_upgrade-equivalent data dictionary
         # upgrade) can take longer than the SST script's default timeout
         # when the donor/joiner versions are far apart, so raise it here.
-        self.pxc_nodes.append(pxc_startup.StartCluster.join_new_upgraded_node(
+        # The joiner is added to self.pxc_nodes once started, so it is shut down
+        # at exit even if it fails to sync.
+        pxc_startup.StartCluster.join_new_upgraded_node(
             self.node3, 4, debug, encryption=encryption,
-            sst_extra_conf={'post-processing-timeout': 1200}))
+            sst_extra_conf={'post-processing-timeout': 1200},
+            node_sync_timeout=node_sync_timeout, started_nodes=self.pxc_nodes)
 
     def sysbench_run(self, upgrade_type):
         # Sysbench dataload for consistency test
@@ -138,5 +141,7 @@ if int(version) > int("080000"):
     rqg_dataload = rqg_datagen.RQGDataGen(upgrade_qa.node1, debug)
     rqg_dataload.pxc_dataload(workdir)
     upgrade_qa.sysbench_run('readwrite')
-    upgrade_qa.join_higher_version_node()
+    # Under write load the joiner has to apply everything written since its SST before
+    # it is Synced, which can take well over the default 600s (as in rolling_upgrade).
+    upgrade_qa.join_higher_version_node(node_sync_timeout=3600)
     upgrade_qa.shutdown_nodes()

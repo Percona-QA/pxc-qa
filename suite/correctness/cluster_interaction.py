@@ -102,7 +102,8 @@ class ClusterInteraction(BaseTest):
         self.sysbench_run('test_one')
         self.sysbench_run('test_two')
         self.sysbench_run('test_three')
-        pxc_startup.StartCluster.join_new_node(self.node3, 4, debug=debug, encryption=encryption)
+        pxc_startup.StartCluster.join_new_node(self.node3, 4, debug=debug, encryption=encryption,
+                                               started_nodes=self.pxc_nodes)
 
 
 cluster_interaction = ClusterInteraction()

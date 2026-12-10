@@ -18,8 +18,8 @@ class PXCUpgrade(BaseTest):
         # Start PXC cluster for rolling replacement test
         node = self.node3
         for i in [4, 5, 6]:
-            node = pxc_startup.StartCluster.join_new_upgraded_node(node, i, debug, encryption)
-            self.pxc_nodes.append(node)
+            node = pxc_startup.StartCluster.join_new_upgraded_node(node, i, debug, encryption,
+                                                                   started_nodes=self.pxc_nodes)
 
 
 utility.test_header("PXC Upgrade test : Upgrading from PXC-" + lower_version + " to PXC-" + upper_version)
