@@ -103,14 +103,21 @@ class SetupReplication(BaseTest):
             utility_cmd.wait_for_replica_catchup(source_node, replica_node, version)
 
         # The replica must hold exactly what was loaded on the source.
-        replicated_dbs = ['sbtest', 'ps_dataload_db'] + rqg_dbs
-        for replicated_db in replicated_dbs:
+        cluster_dbs = ['sbtest', 'ps_dataload_db']
+        # prepared_statements.sql creates pstest, but its runner skips failing statements, so
+        # the database may be missing: compare it only if the source has it.
+        if int(source_node.execute_get_value(
+                "select count(*) from information_schema.schemata where schema_name = 'pstest'")) > 0:
+            cluster_dbs.append('pstest')
+        else:
+            print("pstest database doesn't exist on the source, skipping its comparison")
+        for replicated_db in cluster_dbs + rqg_dbs:
             utility_cmd.test_table_count(source_node, replica_node, replicated_db)
         if not is_pxc_source:
             # What the PXC replica applied must also reach the other cluster nodes. RQG databases
             # are left out: with pxc_strict_mode disabled they may hold non-InnoDB tables, which
             # Galera doesn't replicate.
-            utility_cmd.check_cluster_consistency(self.pxc_nodes, ['sbtest', 'ps_dataload_db'])
+            utility_cmd.check_cluster_consistency(self.pxc_nodes, cluster_dbs)
 
         self.shutdown_nodes()
         self.shutdown_nodes(self.ps_nodes)
