@@ -301,6 +301,68 @@ class Utility:
         else:
             self.check_testcase(0, "Replica caught up with source")
 
+    @staticmethod
+    def wsrep_status(node: DbConnection, status_name: str):
+        return node.execute_get_row("show global status like '" + status_name + "'")[1]
+
+    def wait_for_cluster_size(self, node: DbConnection, expected_size: int, timeout: int = 120):
+        """ Wait until node sees a Primary component of expected_size nodes. """
+        cluster_size = None
+        start_time = time.time()
+        while time.time() < start_time + timeout:
+            cluster_size = int(self.wsrep_status(node, 'wsrep_cluster_size'))
+            if cluster_size == expected_size and self.wsrep_status(node, 'wsrep_cluster_status') == 'Primary':
+                break
+            time.sleep(1)
+        if cluster_size != expected_size:
+            print("Node" + str(node.get_node_number()) + " sees cluster size " + str(cluster_size) +
+                  ", expected " + str(expected_size))
+        self.check_testcase(0 if cluster_size == expected_size else 1,
+                            "Cluster size is " + str(expected_size) + " on node" + str(node.get_node_number()))
+
+    def check_cluster_health(self, nodes: list[DbConnection], expected_size: int = None):
+        """ Fail the test unless every node is up, Synced, and part of one
+            Primary component of expected_size (default: len(nodes)) nodes.
+            Catches a node that crashed or dropped out during a run.
+        """
+        if expected_size is None:
+            expected_size = len(nodes)
+        result = 0
+        for node in nodes:
+            if node.connection_check(log_error_on_failure=True, retries=3) != 0:
+                print("Cluster node" + str(node.get_node_number()) + " is not reachable; check " +
+                      str(node.get_error_log()))
+                result = 1
+        self.check_testcase(result, "All " + str(len(nodes)) + " cluster nodes are up")
+        for node in nodes:
+            self.wait_for_wsrep_status(node)
+            self.wait_for_cluster_size(node, expected_size)
+
+    def wait_for_cluster_apply(self, nodes: list[DbConnection], timeout: int = 300):
+        """ Wait until all nodes have committed the same last write set, so a
+            table checksum doesn't race with a write set still being applied.
+            Expects no load to be running.
+        """
+        last_committed = []
+        start_time = time.time()
+        while time.time() < start_time + timeout:
+            last_committed = [int(self.wsrep_status(node, 'wsrep_last_committed')) for node in nodes]
+            if len(set(last_committed)) == 1:
+                break
+            time.sleep(1)
+        if len(set(last_committed)) != 1:
+            print("wsrep_last_committed differs between nodes: " + str(last_committed))
+        self.check_testcase(0 if len(set(last_committed)) == 1 else 1, "All cluster nodes applied the same write sets")
+
+    def check_cluster_consistency(self, nodes: list[DbConnection], dbs: list[str]):
+        """ Compare table checksums of each database on every node against the first node. """
+        self.wait_for_cluster_apply(nodes)
+        for check_db in dbs:
+            for node in nodes[1:]:
+                print("Comparing " + check_db + " on node" + str(nodes[0].get_node_number()) + " and node" +
+                      str(node.get_node_number()))
+                self.test_table_count(nodes[0], node, check_db)
+
     def invoke_replication(self, source_node: DbConnection, replica_node: DbConnection,
                            repl_mode: RplType, channel_name: str = None,
                            backup_dir='', version: str = None):

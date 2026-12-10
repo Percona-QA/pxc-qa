@@ -88,16 +88,29 @@ class SetupReplication(BaseTest):
         self.sysbench_run(source_node, 'sbtest')
         self.data_load(source_node, 'ps_dataload_db')
         rqg_dataload = rqg_datagen.RQGDataGen(source_node, debug)
-        rqg_dataload.pxc_dataload(workdir)
+        rqg_dbs = rqg_dataload.pxc_dataload(workdir)
 
         if comment == "msr":
             utility_cmd.replication_io_status(replica_node, version, 'channel1')
             utility_cmd.replication_sql_status(replica_node, version, 'channel1')
             utility_cmd.replication_io_status(replica_node, version, 'channel2')
             utility_cmd.replication_sql_status(replica_node, version, 'channel2')
+            utility_cmd.wait_for_replica_catchup(source_node, replica_node, version, 'channel1')
+            utility_cmd.wait_for_replica_catchup(self.ps_nodes[1], replica_node, version, 'channel2')
         else:
             utility_cmd.replication_io_status(replica_node, version)
             utility_cmd.replication_sql_status(replica_node, version)
+            utility_cmd.wait_for_replica_catchup(source_node, replica_node, version)
+
+        # The replica must hold exactly what was loaded on the source.
+        replicated_dbs = ['sbtest', 'ps_dataload_db'] + rqg_dbs
+        for replicated_db in replicated_dbs:
+            utility_cmd.test_table_count(source_node, replica_node, replicated_db)
+        if not is_pxc_source:
+            # What the PXC replica applied must also reach the other cluster nodes. RQG databases
+            # are left out: with pxc_strict_mode disabled they may hold non-InnoDB tables, which
+            # Galera doesn't replicate.
+            utility_cmd.check_cluster_consistency(self.pxc_nodes, ['sbtest', 'ps_dataload_db'])
 
         self.shutdown_nodes()
         self.shutdown_nodes(self.ps_nodes)

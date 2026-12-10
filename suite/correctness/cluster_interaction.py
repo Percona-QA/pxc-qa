@@ -21,7 +21,8 @@ def run_query(query):
 
 class ClusterInteraction(BaseTest):
     def __init__(self):
-        super().__init__()
+        # Large enough gcache that node3 can catch up on the writes it missed by IST, not SST.
+        super().__init__(wsrep_provider_options='gcache.size=512M;')
 
     def sysbench_run(self, db, background_run=False):
         # Sysbench dataload for cluster interaction test
@@ -33,6 +34,24 @@ class ClusterInteraction(BaseTest):
         if background_run:
             sysbench.test_sysbench_oltp_read_write(db, SYSBENCH_TABLE_COUNT, SYSBENCH_TABLE_COUNT,
                                                    SYSBENCH_NORMAL_TABLE_SIZE, SYSBENCH_RUN_TIME, background_run)
+
+    @staticmethod
+    def check_ist_used(node: DbConnection, log_offset: int):
+        """ Fail unless node's error log, from log_offset on, shows it caught
+            up by IST and not by SST.
+        """
+        with open(node.get_error_log(), errors='replace') as err_log:
+            err_log.seek(log_offset)
+            log_lines = err_log.read().splitlines()
+        ist_lines = [line for line in log_lines if 'IST received' in line or 'Receiving IST' in line]
+        sst_lines = [line for line in log_lines if 'Proceeding with SST' in line]
+        for line in ist_lines + sst_lines:
+            print("\t" + line)
+        if not ist_lines:
+            print("No IST found in " + node.get_error_log() + " for the node" + str(node.get_node_number()) +
+                  " restart")
+        utility_cmd.check_testcase(0 if ist_lines and not sst_lines else 1,
+                                   "Node" + str(node.get_node_number()) + " rejoined by IST, not SST")
 
     @staticmethod
     def flow_control_counter(node: DbConnection, status_name: str):
@@ -91,12 +110,15 @@ class ClusterInteraction(BaseTest):
 
         if debug == 'YES':
             print("shutdown node3")
+        node3_log_offset = os.path.getsize(self.node3.get_error_log())
         self.node3.shutdown()
         time.sleep(30)
         utility_cmd.kill_process(sysbench_pid, "sysbench run")
         utility_cmd.restart_cluster_node(self.node3)
         utility_cmd.startup_check(self.node3)
+        utility_cmd.wait_for_wsrep_status(self.node3)
         utility_cmd.kill_process(sysbench_pid, "sysbench run", True)
+        self.check_ist_used(self.node3, node3_log_offset)
 
         utility_cmd.check_testcase(0, "Initiating Node joining test")
         self.sysbench_run('test_one')
@@ -104,11 +126,11 @@ class ClusterInteraction(BaseTest):
         self.sysbench_run('test_three')
         pxc_startup.StartCluster.join_new_node(self.node3, 4, debug=debug, encryption=encryption,
                                                started_nodes=self.pxc_nodes)
+        utility_cmd.check_cluster_health(self.pxc_nodes, 4)
+        utility_cmd.check_cluster_consistency(self.pxc_nodes, [db, 'test_one', 'test_two', 'test_three'])
 
 
 cluster_interaction = ClusterInteraction()
 utility.test_header('Cluster interaction QA using flow control test')
 cluster_interaction.start_pxc()
 cluster_interaction.cluster_interaction_qa()
-time.sleep(5)
-utility_cmd.test_table_count(cluster_interaction.node1, cluster_interaction.node2, db)
