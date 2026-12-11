@@ -32,6 +32,9 @@ class RandomPstressQA(BaseTest):
             # kill existing mysqld process
             utility_cmd.kill_cluster_nodes(self.pxc_nodes)
             utility_cmd.restart_cluster(self.pxc_nodes)
+            # All nodes must recover, rejoin and agree on the data.
+            utility_cmd.check_cluster_health(self.pxc_nodes)
+            utility_cmd.check_cluster_consistency(self.pxc_nodes, [db])
 
 
 utility.test_header("PXC Crash Recovery PSTRESS QA")

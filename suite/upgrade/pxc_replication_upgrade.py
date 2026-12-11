@@ -67,6 +67,9 @@ class PXCUpgrade(BaseTest):
         utility_cmd.ensure_replica_running(self.node3)
         utility_cmd.replication_io_status(self.node3, high_version_num)
         utility_cmd.replication_sql_status(self.node3, high_version_num)
+        # Compare source and replica before the sysbench run below writes to sbtest on the cluster.
+        utility_cmd.wait_for_replica_catchup(self.ps_nodes[0], self.node3, high_version_num)
+        utility_cmd.test_table_count(self.ps_nodes[0], self.node3, 'sbtest')
         sysbench_node = sysbench_run.SysbenchRun(self.node1, debug, workdir)
         sysbench_node.test_sysbench_oltp_read_write('sbtest', SYSBENCH_TABLE_COUNT, SYSBENCH_THREADS,
                                                     SYSBENCH_NORMAL_TABLE_SIZE, 100)

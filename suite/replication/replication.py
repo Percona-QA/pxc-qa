@@ -88,16 +88,55 @@ class SetupReplication(BaseTest):
         self.sysbench_run(source_node, 'sbtest')
         self.data_load(source_node, 'ps_dataload_db')
         rqg_dataload = rqg_datagen.RQGDataGen(source_node, debug)
-        rqg_dataload.pxc_dataload(workdir)
+        rqg_dbs = rqg_dataload.pxc_dataload(workdir)
+
+        # TODO: re-enable the catch-up wait and data checks for multi-threaded non-GTID
+        # PS->PXC once the PXC applier stall is fixed. The RQG load includes MyISAM tables
+        # (allowed by pxc_strict_mode DISABLED, not replicated by Galera). The replica discards
+        # their transactions' GTID events ("Pending to replicate MySQL GTID event ... Discarding
+        # it now") and a worker then hangs on the next DDL (ALTER TABLE ... ENABLE KEYS), so the
+        # replica never catches up. The same load with only InnoDB tables passes.
+        skip_data_checks = (self.rpl_type == utility.RplType.GTID_LESS and not is_pxc_source
+                            and comment is None)
 
         if comment == "msr":
             utility_cmd.replication_io_status(replica_node, version, 'channel1')
             utility_cmd.replication_sql_status(replica_node, version, 'channel1')
             utility_cmd.replication_io_status(replica_node, version, 'channel2')
             utility_cmd.replication_sql_status(replica_node, version, 'channel2')
+            utility_cmd.wait_for_replica_catchup(source_node, replica_node, version, 'channel1')
+            utility_cmd.wait_for_replica_catchup(self.ps_nodes[1], replica_node, version, 'channel2')
         else:
             utility_cmd.replication_io_status(replica_node, version)
             utility_cmd.replication_sql_status(replica_node, version)
+            if skip_data_checks:
+                print("Skipping replica catch-up wait and data checks for non-GTID PS->PXC "
+                      "(TODO: PXC applier stall with MyISAM tables)")
+            else:
+                utility_cmd.wait_for_replica_catchup(source_node, replica_node, version)
+
+        # The replica must hold exactly what was loaded on the source.
+        cluster_dbs = ['sbtest', 'ps_dataload_db']
+        # prepared_statements.sql creates pstest, but its runner skips failing statements, so
+        # the database may be missing: compare it only if the source has it.
+        if int(source_node.execute_get_value(
+                "select count(*) from information_schema.schemata where schema_name = 'pstest'")) > 0:
+            cluster_dbs.append('pstest')
+        else:
+            print("pstest database doesn't exist on the source, skipping its comparison")
+        if skip_data_checks:
+            # A stalled replica doesn't shut down (its worker never finishes), so kill the
+            # PXC nodes instead.
+            self.shutdown_nodes(self.ps_nodes)
+            utility_cmd.kill_cluster_nodes(self.pxc_nodes)
+            return
+        for replicated_db in cluster_dbs + rqg_dbs:
+            utility_cmd.test_table_count(source_node, replica_node, replicated_db)
+        if not is_pxc_source:
+            # What the PXC replica applied must also reach the other cluster nodes. RQG databases
+            # are left out: with pxc_strict_mode disabled they may hold non-InnoDB tables, which
+            # Galera doesn't replicate.
+            utility_cmd.check_cluster_consistency(self.pxc_nodes, cluster_dbs)
 
         self.shutdown_nodes()
         self.shutdown_nodes(self.ps_nodes)

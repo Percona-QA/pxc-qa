@@ -25,5 +25,7 @@ BEGIN
             INSERT INTO sbtest1(k,c,pad) SELECT k,c,pad FROM sbtest1 LIMIT row_count;
         END IF;
     END IF;
+    -- Keep the transaction open briefly so the test can see its replicated fragments on other nodes.
+    DO SLEEP(2);
     COMMIT;
 END
