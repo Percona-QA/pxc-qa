@@ -711,6 +711,15 @@ class StartCluster:
                 print(copy_backup)
             result = run_with_timeout(copy_backup, "xtrabackup copy-back")
             Utility.check_testcase(result, "xtrabackup copy-back")
+            if not os.path.isdir(os.path.join(dest_datadir, 'mysql')):
+                print("Restored data directory " + dest_datadir + " has no mysql schema directory")
+                Utility.check_testcase(1, "Restored data directory is valid")
+            # The restored node must not reuse the source node's server_uuid, or the
+            # replica's IO thread refuses to connect (equal server UUIDs). Without
+            # auto.cnf mysqld generates a new one on startup.
+            auto_cnf = os.path.join(dest_datadir, 'auto.cnf')
+            if os.path.isfile(auto_cnf):
+                os.remove(auto_cnf)
 
             # Copy keyring file to destination directory for encryption startup
             if encryption:
