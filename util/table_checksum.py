@@ -21,7 +21,7 @@ class TableChecksum:
             print('pt-table-checksum is missing in percona toolkit basedir')
             return 1
 
-        version = self.__utility_cmd.version_check(self.__node.get_socket())
+        version = self.__utility_cmd.version_check(self.__node.get_base_dir())
 
         queries = ["create user if not exists pt_user@'localhost' identified by 'test'",
                    "grant all on *.* to pt_user@'localhost'"]

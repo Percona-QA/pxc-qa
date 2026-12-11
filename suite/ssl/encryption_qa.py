@@ -97,6 +97,9 @@ class EncryptionTest(BaseTest):
             server_startup.initialize_cluster(encryption=True,  sys_table_encrypt=sys_table_encrypt)
 
             self.pxc_nodes = server_startup.start_cluster()
+            self._register_shutdown_on_exit()
+            # start_cluster() returns [] when a node fails to launch.
+            utility_cmd.check_testcase(0 if self.pxc_nodes else 1, "Cluster startup")
             self.node1 = self.pxc_nodes[0]
             self.node2 = self.pxc_nodes[1]
             self.node1.test_connection_check()

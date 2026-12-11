@@ -36,7 +36,9 @@ class SysbenchLoadTest(BaseTest):
             sysbench.test_sysbench_cleanup(db, thread, thread, SYSBENCH_LOAD_TEST_TABLE_SIZE)
             sysbench.test_sysbench_load(db, thread, thread, SYSBENCH_LOAD_TEST_TABLE_SIZE)
             time.sleep(60)
-            utility_cmd.test_table_count(nodes[0], nodes[2], db)
+            # Compare with every other node; a single PS server has none.
+            for node in nodes[1:]:
+                utility_cmd.test_table_count(nodes[0], node, db)
 
 
 utility.test_header("PXC sysbench load test")

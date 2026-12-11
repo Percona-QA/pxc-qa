@@ -110,25 +110,28 @@ class DbConnection:
             exit(1)
 
     def execute(self, query: str, connection=None, log_query=True):
+        """ Run one statement and return its result rows ([] for a statement
+            without a result set). The rows are fetched before the connection
+            is closed, so they stay usable. A connection passed in is left open.
+        """
         cnx = None
+        cursor = None
         try:
             if connection is not None:
-                print("using existing connection")
                 cnx = connection
             else:
                 cnx = DbConnection.connect(self)
             if self.__debug == 'YES' and log_query:
                 print(query)
-            cursor = cnx.cursor()
+            cursor = cnx.cursor(buffered=True)
             self._execute(cursor, query)
-            return cursor
+            return cursor.fetchall() if cursor.with_rows else []
         finally:
-            # closing database connection.
-            if connection is None:
-                if cnx is not None and cnx.is_connected():
-                    cnx.close()
-            if connection is not None:
-                print("not closing existing connection")
+            if cursor is not None:
+                cursor.close()
+            # Close only a connection opened here.
+            if connection is None and cnx is not None and cnx.is_connected():
+                cnx.close()
 
     def execute_queries(self, queries: list[str], log_queries=True, commit=False):
         cnx = None
@@ -269,21 +272,22 @@ class DbConnection:
         # SQL commands
         sql_command_set = sql_file.split('$$')
 
-        # Execute every command from the input file
+        # Execute every command from the input file. Commands are separated by
+        # '$$', one statement each. Any failure is raised, so a broken file
+        # fails the test instead of silently loading less data.
         for command in sql_command_set:
+            if command.strip() == '':
+                continue
             cnx = self.connect()
             cursor = cnx.cursor(buffered=True)
             try:
-                if command.rstrip() != '':
-                    self._execute(cursor, command)
-            except ValueError as msg:
-                # Skip and report error
-                print("Command skipped: ", msg)
+                self._execute(cursor, command)
             except QueryTimeoutError as query_timeout_error:
                 print("Timed out while executing query" + command + f": {query_timeout_error}")
                 raise
-            except Exception as e:
-                print("Executing query ", command, "failed due to exception", str(e))
+            except QueryExecutionError as query_error:
+                print("Executing query from " + file_path + " failed: " + str(query_error))
+                raise
             finally:
                 cursor.close()
                 cnx.close()

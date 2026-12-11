@@ -174,7 +174,7 @@ class StartPerconaServer:
             using --initialize-insecure option for
             passwordless authentication.
         """
-        result = 1  # return value
+        result = 0  # first non-zero init exit code
         for i in range(1, self.__number_of_nodes + 1):
             conf = self.node_conf(i)
             datadir = self.node_datadir(i)
@@ -197,7 +197,12 @@ class StartPerconaServer:
             if self.__debug == 'YES':
                 print(initialize_node)
             run_query = subprocess.call(initialize_node, shell=True, stderr=subprocess.DEVNULL)
-            result = ("{}".format(run_query))
+            if run_query != 0:
+                # Keep the first failure: a later node's success mustn't hide it.
+                print("Server " + str(i) + " initialization failed with exit code " + str(run_query)
+                      + ", see " + initialize_log)
+                if result == 0:
+                    result = run_query
             if encryption:
                 if int(version) >= int("080024"):
                     with open(os.path.join(datadir, 'mysqld.my'), 'w') as manifest_file:
@@ -209,7 +214,7 @@ class StartPerconaServer:
                         cnf_file.write('\n')
 
         utility_cmd = utility.Utility(self.__debug)
-        utility_cmd.check_testcase(int(result), "PS: Initializing PS server")
+        utility_cmd.check_testcase(result, "PS: Initializing PS server")
 
     def start_server(self, my_extra=None, verify_startup: bool = True):
         """ Method to start the cluster nodes. This method
@@ -226,7 +231,7 @@ class StartPerconaServer:
             datadir = self.node_datadir(i)
             # Start server
             startup = (mysqld + ' --defaults-file=' + conf + ' --datadir=' + datadir + ' --basedir=' + base_dir +
-                       ' ' + my_extra + ' --log-error=' + err_log + ' > ' + err_log + ' 2>&1')
+                       ' ' + my_extra + ' --log-error=' + err_log + ' >> ' + err_log + ' 2>&1')
             if self.__debug == 'YES':
                 print(startup)
             launch_result = launch_server(startup)

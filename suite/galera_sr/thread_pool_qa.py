@@ -53,6 +53,9 @@ class ThreadPooling(BaseTest):
             server_startup.create_config('none', set_admin_address=True)
             server_startup.initialize_cluster()
             self.pxc_nodes = server_startup.start_cluster(my_extra)
+            self._register_shutdown_on_exit()
+            # start_cluster() returns [] when a node fails to launch.
+            utility_cmd.check_testcase(0 if self.pxc_nodes else 1, "Cluster startup")
             self.node1 = self.pxc_nodes[0]
             utility_cmd.check_testcase(self.node1.connection_check(), "Database connection")
             self.sysbench_run(int(self.node1.get_admin_port()))

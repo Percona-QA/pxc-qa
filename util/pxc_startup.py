@@ -10,8 +10,6 @@ import subprocess
 import shutil
 import time
 
-from distutils.spawn import find_executable
-
 from util import sanity, utility, sysbench_run
 from util import db_connection
 from config import *
@@ -191,7 +189,11 @@ class StartCluster:
     def add_conf(self, option_values: dict):
         cnf_name = open(self.__workdir_custom_cnf, 'a+')
         for opt in option_values:
-            cnf_name.write(opt + '=' + option_values[opt] + '\n')
+            # A value of None writes a bare option (e.g. "relay-log").
+            if option_values[opt] is None:
+                cnf_name.write(opt + '\n')
+            else:
+                cnf_name.write(opt + '=' + option_values[opt] + '\n')
         cnf_name.close()
 
     def kill_mysqld(self):
@@ -332,7 +334,7 @@ class StartCluster:
             using --initialize-insecure option for
             passwordless authentication.
         """
-        result = ""
+        result = 0
         if init_extra is None:
             init_extra = ''
         # This is for encryption testing. Encryption features are not fully supported
@@ -371,13 +373,18 @@ class StartCluster:
             if self.__debug == 'YES':
                 print(initialize_node)
             run_query = subprocess.call(initialize_node, shell=True, stderr=subprocess.DEVNULL)
-            result = ("{}".format(run_query))
+            if run_query != 0:
+                # Keep the first failure: a later node's success mustn't hide it.
+                print("Node" + str(i) + " initialization failed with exit code " + str(run_query)
+                      + ", see " + initialize_log)
+                if result == 0:
+                    result = run_query
             if encryption and not sys_table_encrypt:
                 if int(version) >= int("080024"):
                     setup_local_keyring(self.__worker_id, i)
 
         utility_cmd = utility.Utility(self.__debug)
-        utility_cmd.check_testcase(int(result), "Initializing cluster")
+        utility_cmd.check_testcase(result, "Initializing cluster")
 
     def start_cluster(self, my_extra=None, terminate_on_startup_failure: bool = True):
         """ Method to start the cluster nodes. This method
@@ -401,7 +408,9 @@ class StartCluster:
                        ' --wsrep-provider=' + base_dir + '/lib/libgalera_smm.so')
             if i == 1:
                 startup = startup + ' --wsrep-new-cluster'
-            startup = startup + ' --log-error=' + err_log + ' > ' + err_log + ' 2>&1'
+            # Append, so a restart (which reruns this script) keeps the log from
+            # before it - e.g. the lead-up to a crash in crash-recovery tests.
+            startup = startup + ' --log-error=' + err_log + ' >> ' + err_log + ' 2>&1'
 
             save_startup = 'echo "' + startup + '" > ' + startup_script
             os.system(save_startup)
@@ -601,7 +610,7 @@ class StartCluster:
         node.set_is_wsrep_cluster(utility.is_wsrep_cluster_build(higher_version_basedir))
         utility_cmd.wait_for_wsrep_status(node, node_sync_timeout)
         if int(version) < int("080000"):
-            upgrade_cmd = (higher_version_basedir + '/bin/mysql_upgrade -uroot --socket=' + node.get_socket() + ' > '
+            upgrade_cmd = (higher_version_basedir + '/bin/mysql_upgrade -uroot --socket=' + node.get_socket() + ' >> '
                            + node.get_error_log() + ' 2>&1')
             if debug == 'YES':
                 print(upgrade_cmd)
@@ -632,7 +641,7 @@ class StartCluster:
             cleanup backup directory
         """
         # Check xtrabackup installation
-        if find_executable('xtrabackup') is None:
+        if shutil.which('xtrabackup') is None:
             print('\tERROR! Percona Xtrabackup is not installed.')
             exit(1)
 
