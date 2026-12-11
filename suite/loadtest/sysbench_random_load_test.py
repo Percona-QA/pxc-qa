@@ -41,8 +41,8 @@ class SysbenchRandomLoadTest(BaseTest):
             sysbench.test_sysbench_cleanup(db, table_count, table_count, SYSBENCH_RANDOM_LOAD_TABLE_SIZE)
             sysbench.test_sysbench_load(db, table_count, table_count, SYSBENCH_RANDOM_LOAD_TABLE_SIZE)
             for thread in threads:
-                sysbench.sysbench_oltp_read_write(db, table_count, thread,
-                                                  SYSBENCH_RANDOM_LOAD_TABLE_SIZE, SYSBENCH_RANDOM_LOAD_RUN_TIME)
+                sysbench.test_sysbench_oltp_read_write(db, table_count, thread,
+                                                       SYSBENCH_RANDOM_LOAD_TABLE_SIZE, SYSBENCH_RANDOM_LOAD_RUN_TIME)
                 time.sleep(5)
                 utility_cmd.test_table_count(nodes[0], nodes[1], db)
 

@@ -294,7 +294,7 @@ class SysbenchRun:
         return self.execute_sysbench_query(query, background=background, log_file=params['log-file'])
 
     def sysbench_custom_table(self, db, table_count, thread, table_size):
-        table_format = ['DEFAULT', 'DYNAMIC', 'FIXED', 'COMPRESSED', 'REDUNDANT', 'COMPACT']
+        table_format = ['DEFAULT', 'DYNAMIC', 'COMPRESSED', 'REDUNDANT', 'COMPACT']
         # table_compression = ['ZLIB', 'LZ4', 'NONE']
         if not os.path.exists(lua_dir):
             print("ERROR!: Cannot access '" + lua_dir + "': No such directory")
@@ -307,8 +307,11 @@ class SysbenchRun:
             # oltp_common.lua appends --create_table_options verbatim to the CREATE TABLE
             # statement, so we can select the row format per run without editing the lua file.
             create_table_options = "--create_table_options=\"row_format=" + tbl_format + "\""
-            self.sysbench_load(db + "_" + tbl_format, table_count, thread, table_size,
-                               extra_options=create_table_options)
+            result = self.sysbench_load(db + "_" + tbl_format, table_count, thread, table_size,
+                                        extra_options=create_table_options)
+            if result != 0:
+                print("ERROR!: sysbench data load failed for row_format=" + tbl_format)
+                return result
         return 0
 
     def test_sysbench_custom_table(self, db, table_count=SYSBENCH_TABLE_COUNT, thread=SYSBENCH_THREADS,

@@ -3,6 +3,7 @@ import atexit
 import os
 import sys
 import itertools
+import random
 
 cwd = os.path.dirname(os.path.realpath(__file__))
 parent_dir = os.path.normpath(os.path.join(cwd, '../../'))
@@ -71,10 +72,12 @@ class EncryptionTest(BaseTest):
         # Create data insert procedure
 
         option_values = ['ON', 'OFF']
-
-        loop_num = 0
-        for val1, val2, val3, val4, val5, val6 in \
-                itertools.product(option_values, repeat=6):
+        combos = list(itertools.product(option_values, repeat=6))
+        # Test a random 6 of the 64 combinations each run. Set ENCRYPTION_QA_SEED
+        # to the seed printed below to rerun the same combinations.
+        seed = int(os.environ.get('ENCRYPTION_QA_SEED', random.randrange(2 ** 32)))
+        print("Encryption option combinations seed: " + str(seed))
+        for val1, val2, val3, val4, val5, val6 in random.Random(seed).sample(combos, 6):
             # Start PXC cluster for encryption test
             server_startup = pxc_startup.StartCluster(self.get_number_of_nodes(), debug, worker_id=worker_id)
             server_startup.sanity_check()
@@ -115,10 +118,7 @@ class EncryptionTest(BaseTest):
                 utility_cmd.test_table_count(self.node1, self.node2, db)
 
             self.shutdown_nodes()
-            loop_num += 1
-            if loop_num == 6:
-                print("Successfully tested six combinations")
-                break
+        print("Successfully tested six combinations")
 
 
 utility.test_header("PXC Encryption test")

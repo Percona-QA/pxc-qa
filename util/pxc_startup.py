@@ -436,7 +436,13 @@ class StartCluster:
 
     @staticmethod
     def join_new_node(donor: DbConnection, joiner_node_number: int, basedir: str = base_dir, debug: str = 'NO',
-                      encryption: bool = False, sst_extra_conf: dict = None):
+                      encryption: bool = False, sst_extra_conf: dict = None,
+                      node_sync_timeout: int = DEFAULT_SERVER_UP_TIMEOUT, started_nodes: list = None):
+        """ Start a new node that joins the donor's cluster and wait for it to sync.
+            started_nodes: the caller's node list; the joiner is added to it as soon as it is
+            started, so the caller's exit-time shutdown stops it even if the startup or sync
+            check fails and exits.
+        """
         is_source_wsrep_cluster = donor.is_wsrep_cluster()
         worker_id = donor.get_worker_id()
         joiner_node_cnf = node_conf(worker_id, joiner_node_number)
@@ -509,16 +515,19 @@ class StartCluster:
                                             is_wsrep_cluster=utility.is_wsrep_cluster_build(basedir))
         utility_cmd = utility.Utility(debug)
         utility_cmd.restart_cluster_node(joiner)
+        if started_nodes is not None:
+            started_nodes.append(joiner)
         utility_cmd.startup_check(joiner)
-        utility_cmd.wait_for_wsrep_status(joiner)
+        utility_cmd.wait_for_wsrep_status(joiner, node_sync_timeout)
 
         return joiner
 
     @staticmethod
     def join_new_upgraded_node(donor: DbConnection, joiner_node_number: int, debug: str = 'NO', encryption: bool = False,
-                               sst_extra_conf: dict = None):
+                               sst_extra_conf: dict = None, node_sync_timeout: int = DEFAULT_SERVER_UP_TIMEOUT,
+                               started_nodes: list = None):
         return StartCluster.join_new_node(donor, joiner_node_number, higher_version_basedir, debug, encryption,
-                                          sst_extra_conf)
+                                          sst_extra_conf, node_sync_timeout, started_nodes)
 
     @staticmethod
     def upgrade_pxc_node(node: DbConnection, debug, node_to_add_load: DbConnection = None, config_replace: dict = None,

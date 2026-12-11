@@ -69,7 +69,7 @@ class GenerateSQL:
                 data_value = data_value[:-2]
                 insert_queries.append("INSERT IGNORE INTO " + self.db + "." + table_name +
                                       " values (" + data_value + ");")
-            self.node.execute_queries(insert_queries, log_queries=False, commit=True)
+            self.node.execute_queries(insert_queries, log_queries=False)
 
     def drop_table(self):
         for i in range(self.table_count):
