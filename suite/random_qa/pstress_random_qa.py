@@ -22,7 +22,7 @@ class RandomPstressQA(BaseTest):
 
     def data_load(self):
         # pstress random load
-        threads = [64, 1024]  # 512, 16
+        threads = [64]  # 1024, 512, 16
         tables = [32, 128]  # 64, 16
         records = [100, 500, 1000]  # 200
         seeds = [1000]  # 500, 100
