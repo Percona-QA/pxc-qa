@@ -5,6 +5,12 @@ import os
 import re
 import sys
 
+# Checked before importing the framework: its modules use list[...]
+# annotations, which need Python 3.9.
+if sys.version_info < (3, 9):
+    print("\nError! You should use python 3.9 or greater\n")
+    exit(1)
+
 from config import WORKDIR, NODE, PT_BASEDIR, BASEDIR, SERVER, PXC_LOWER_BASE, PXC_UPPER_BASE, SKIP_TEST_EXIT_CODE
 from util import pxc_startup, ps_startup
 from util.utility import *
@@ -39,11 +45,20 @@ tests_log_dir = workdir + "/log" + "/tests_log"
 os.makedirs(tests_log_dir, exist_ok=True)
 test_name = os.path.splitext(os.path.basename(sys.argv[0]))[0]
 test_log = open(tests_log_dir + "/" + test_name + ".log", "a", buffering=1)
+# Point file descriptors 1 and 2 at the test log too, not just sys.stdout and
+# sys.stderr: child processes (sysbench, xtrabackup, sed, kill, ...) write to
+# the descriptors, and would otherwise reach the runner's console, interleaved
+# with other workers' output in parallel runs.
+sys.stdout.flush()
+sys.stderr.flush()
+os.dup2(test_log.fileno(), 1)
+os.dup2(test_log.fileno(), 2)
 sys.stdout = test_log
 sys.stderr = test_log
 
 
 def _restore_test_logging():
+    test_log.flush()
     sys.stdout = sys.__stdout__
     sys.stderr = sys.__stderr__
     test_log.close()
@@ -156,9 +171,8 @@ class BaseTest:
         self.pxc_nodes = server_startup.start_cluster(my_extra_options, terminate_on_startup_failure)
         self._register_shutdown_on_exit()
         if len(self.pxc_nodes) == self.__number_of_nodes:
-            self.node1 = self.pxc_nodes[0]
-            self.node2 = self.pxc_nodes[1]
-            self.node3 = self.pxc_nodes[2]
+            # Clusters can have fewer than 3 nodes; node2/node3 stay None then.
+            self.node1, self.node2, self.node3 = (self.pxc_nodes + [None, None, None])[:3]
             self.node1.test_connection_check(retries=10, retry_wait=20)
         else:
             print("Some problem while setting up cluster nodes. Not all nodes seems in healthy state")

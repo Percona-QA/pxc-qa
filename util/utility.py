@@ -126,7 +126,10 @@ def sysbench_pid(node: DbConnection):
     if worker_id > 0:
         pattern = "w" + str(worker_id) + "/" + pattern
     query = ("ps -ef | grep sysbench | grep -v grep | grep " + pattern + " | awk '{print $2}'")
-    return os.popen(query).read().rstrip()
+    # Several sysbench processes can match: return their PIDs space-separated,
+    # so "kill -9 <pids>" kills them all instead of running the second line
+    # of a newline-separated list as a shell command.
+    return ' '.join(os.popen(query).read().split())
 
 
 def get_mysql_version(basedir: str):
@@ -170,10 +173,10 @@ class Utility:
     @staticmethod
     def check_python_version():
         """ Check python version. Raise error if the
-            version is 3.5 or lower
+            version is older than 3.9 (needed for list[...] annotations)
         """
-        if sys.version_info < (3, 6):
-            print("\nError! You should use python 3.6 or greater\n")
+        if sys.version_info < (3, 9):
+            print("\nError! You should use python 3.9 or greater\n")
             exit(1)
 
     @staticmethod
@@ -438,7 +441,8 @@ class Utility:
         self.wait_for_wsrep_status(node)
 
     def kill_process(self, process_id: str, process_name: str, ignore_error=False):
-        kill_cmd = "kill -9 " + process_id
+        # Accept whitespace/newline-separated PIDs (e.g. from sysbench_pid).
+        kill_cmd = "kill -9 " + ' '.join(str(process_id).split())
         if ignore_error:
             kill_cmd = kill_cmd + " > /dev/null 2>&1"
         if self.debug == 'YES':
@@ -459,8 +463,15 @@ class Utility:
             self.restart_and_check_node(node)
 
     def restart_and_check_node(self, node: DbConnection):
+        """ Restart a node and wait until it is usable: accepting
+            connections and, for a cluster node, Synced. A node that
+            accepts connections may still be receiving IST/SST, and
+            comparing data with it then gives false results.
+        """
         self.restart_cluster_node(node)
         self.startup_check(node)
+        if node.execute_get_values("show global status like 'wsrep_local_state_comment'"):
+            self.wait_for_wsrep_status(node)
 
     def restart_cluster_node(self, node: DbConnection):
 

@@ -33,8 +33,9 @@ class ChaosMonkeyQA(BaseTest):
             6 node cluster while sysbench is in progress
             and check data consistency after restart.
         """
-        nodes = self.pxc_nodes
-        nodes.remove(self.node1)
+        # A copy: removing node1 from self.pxc_nodes itself would leave it out
+        # of the shutdown at exit and of every later loop over the cluster.
+        nodes = [node for node in self.pxc_nodes if node is not self.node1]
         rand_nodes = random.sample(nodes, 2)
         # random.choices(nodes, k=2)
         if debug == 'YES':
@@ -58,4 +59,5 @@ chaosmonkey_qa = ChaosMonkeyQA()
 chaosmonkey_qa.start_pxc()
 chaosmonkey_qa.multi_recovery_test()
 time.sleep(10)
-utility_cmd.test_table_count(chaosmonkey_qa.node1, chaosmonkey_qa.node2, db)
+for chaos_node in chaosmonkey_qa.pxc_nodes[1:]:
+    utility_cmd.test_table_count(chaosmonkey_qa.node1, chaos_node, db)
