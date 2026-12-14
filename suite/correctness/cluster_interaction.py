@@ -36,13 +36,17 @@ class ClusterInteraction(BaseTest):
                                                    SYSBENCH_NORMAL_TABLE_SIZE, SYSBENCH_RUN_TIME, background_run)
 
     @staticmethod
-    def check_ist_used(node: DbConnection, log_offset: int):
-        """ Fail unless node's error log, from log_offset on, shows it caught
-            up by IST and not by SST.
+    def check_ist_used(node: DbConnection):
+        """ Fail unless node's error log, from its last mysqld start on, shows
+            it caught up by IST and not by SST. The whole log is read because
+            a restart may truncate it (startup uses '> err_log') or append to
+            it, so an offset taken before the restart can't be trusted.
         """
         with open(node.get_error_log(), errors='replace') as err_log:
-            err_log.seek(log_offset)
             log_lines = err_log.read().splitlines()
+        starts = [i for i, line in enumerate(log_lines) if 'starting as process' in line]
+        if starts:
+            log_lines = log_lines[starts[-1]:]
         ist_lines = [line for line in log_lines if 'IST received' in line or 'Receiving IST' in line]
         sst_lines = [line for line in log_lines if 'Proceeding with SST' in line]
         for line in ist_lines + sst_lines:
@@ -110,7 +114,6 @@ class ClusterInteraction(BaseTest):
 
         if debug == 'YES':
             print("shutdown node3")
-        node3_log_offset = os.path.getsize(self.node3.get_error_log())
         self.node3.shutdown()
         time.sleep(30)
         utility_cmd.kill_process(sysbench_pid, "sysbench run")
@@ -118,7 +121,7 @@ class ClusterInteraction(BaseTest):
         utility_cmd.startup_check(self.node3)
         utility_cmd.wait_for_wsrep_status(self.node3)
         utility_cmd.kill_process(sysbench_pid, "sysbench run", True)
-        self.check_ist_used(self.node3, node3_log_offset)
+        self.check_ist_used(self.node3)
 
         utility_cmd.check_testcase(0, "Initiating Node joining test")
         self.sysbench_run('test_one')

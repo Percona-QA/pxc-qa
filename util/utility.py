@@ -267,15 +267,19 @@ class Utility:
             self.check_testcase(0, "Replica SQL thread is running fine")
 
     def wait_for_replica_catchup(self, source_node: DbConnection, replica_node: DbConnection, version: str,
-                                 channel: str = '', timeout: int = 300):
+                                 channel: str = '', timeout: int = 300, source_version: str = None):
         """ Wait until the replica's SQL thread has applied everything the
             source has binlogged so far. Fails the test if the applier stops
             (e.g. an event references data the replica doesn't have) or
             doesn't catch up within timeout seconds.
+            version is the replica's version; source_version (default: version)
+            picks the binlog status syntax when the source runs another version.
         """
         if channel == 'none':
             channel = ""
-        if int(version) >= int("080200"):
+        if source_version is None:
+            source_version = version
+        if int(source_version) >= int("080200"):
             status_cmd = "SHOW BINARY LOG STATUS"
         else:
             status_cmd = "SHOW MASTER STATUS"
@@ -308,17 +312,20 @@ class Utility:
     def wait_for_cluster_size(self, node: DbConnection, expected_size: int, timeout: int = 120):
         """ Wait until node sees a Primary component of expected_size nodes. """
         cluster_size = None
+        cluster_status = None
         start_time = time.time()
         while time.time() < start_time + timeout:
             cluster_size = int(self.wsrep_status(node, 'wsrep_cluster_size'))
-            if cluster_size == expected_size and self.wsrep_status(node, 'wsrep_cluster_status') == 'Primary':
+            cluster_status = self.wsrep_status(node, 'wsrep_cluster_status')
+            if cluster_size == expected_size and cluster_status == 'Primary':
                 break
             time.sleep(1)
-        if cluster_size != expected_size:
-            print("Node" + str(node.get_node_number()) + " sees cluster size " + str(cluster_size) +
-                  ", expected " + str(expected_size))
-        self.check_testcase(0 if cluster_size == expected_size else 1,
-                            "Cluster size is " + str(expected_size) + " on node" + str(node.get_node_number()))
+        ok = cluster_size == expected_size and cluster_status == 'Primary'
+        if not ok:
+            print("Node" + str(node.get_node_number()) + " sees a " + str(cluster_status) +
+                  " component of size " + str(cluster_size) + ", expected Primary of " + str(expected_size))
+        self.check_testcase(0 if ok else 1, "Cluster size is " + str(expected_size) +
+                            " (Primary) on node" + str(node.get_node_number()))
 
     def check_cluster_health(self, nodes: list[DbConnection], expected_size: int = None):
         """ Fail the test unless every node is up, Synced, and part of one
