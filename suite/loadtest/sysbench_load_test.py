@@ -35,10 +35,11 @@ class SysbenchLoadTest(BaseTest):
                 sysbench.test_sanity_check(db)
             sysbench.test_sysbench_cleanup(db, thread, thread, SYSBENCH_LOAD_TEST_TABLE_SIZE)
             sysbench.test_sysbench_load(db, thread, thread, SYSBENCH_LOAD_TEST_TABLE_SIZE)
-            time.sleep(60)
-            # Compare with every other node; a single PS server has none.
-            for node in nodes[1:]:
-                utility_cmd.test_table_count(nodes[0], node, db)
+            # A single PS server has nothing to compare with.
+            if len(nodes) > 1:
+                # Waits until every node has applied the same write sets: a fixed sleep let
+                # CHECKSUM TABLE race with a node still applying (1213 Deadlock).
+                utility_cmd.check_cluster_consistency(nodes, [db])
 
 
 utility.test_header("PXC sysbench load test")
