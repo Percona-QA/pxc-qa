@@ -64,8 +64,8 @@ class StartPerconaServer:
         self.__debug = debug
         self.__worker_id = worker_id
         self.__workdir = get_workdir(worker_id)
-        if Version is not None:
-            set_base_dir(server_version)
+        # None selects BASEDIR, so a default server doesn't inherit another one's base dir.
+        set_base_dir(server_version)
         self.__workdir_custom_cnf = self.__workdir + '/conf/custom.cnf'
         self.__workdir_encryption_cnf = self.__workdir + '/conf/encryption.cnf'
 
