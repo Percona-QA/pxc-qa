@@ -34,6 +34,9 @@ class RandomPstressQA(BaseTest):
             utility_cmd.pstress_run(socket=self.node1.get_socket(), db=db, seed=seed, tables=table,
                                     threads=thread, records=record, pstress_extra=pstress_extra,
                                     workdir=workdir)
+            # pstress drives node1 only: a crash or desync on node2/node3 shows up here.
+            utility_cmd.check_cluster_health(self.pxc_nodes)
+            utility_cmd.check_cluster_consistency(self.pxc_nodes, [db])
 
 
 utility.test_header("PXC Random PSTRESS QA")

@@ -63,11 +63,13 @@ class RQGDataGen:
 
     def pxc_dataload(self, work_dir):
         """
-            RQG data load for PXC Server
+            RQG data load for PXC Server. Returns the databases it loaded.
         """
         if int(self.version) < int("050700"):
             rqg_config = ['galera', 'transactions', 'gis', 'runtime', 'temporal']
         else:
             rqg_config = ['galera', 'transactions', 'partitioning', 'gis', 'runtime', 'temporal']
-        for conf in rqg_config:
-            self.initiate_rqg(conf, 'db_' + conf, work_dir)
+        rqg_dbs = ['db_' + conf for conf in rqg_config]
+        for conf, rqg_db in zip(rqg_config, rqg_dbs):
+            self.initiate_rqg(conf, rqg_db, work_dir)
+        return rqg_dbs
