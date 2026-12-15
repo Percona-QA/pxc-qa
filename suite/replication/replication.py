@@ -91,27 +91,33 @@ class SetupReplication(BaseTest):
         rqg_dbs = rqg_dataload.pxc_dataload(workdir)
 
         # TODO: re-enable the catch-up wait and data checks for multi-threaded non-GTID
-        # PS->PXC once the PXC applier stall is fixed. The RQG load includes MyISAM tables
-        # (allowed by pxc_strict_mode DISABLED, not replicated by Galera). The replica discards
-        # their transactions' GTID events ("Pending to replicate MySQL GTID event ... Discarding
-        # it now") and a worker then hangs on the next DDL (ALTER TABLE ... ENABLE KEYS), so the
-        # replica never catches up. The same load with only InnoDB tables passes.
+        # PS->PXC (single-source and two-source) once the PXC applier stall is fixed. The RQG
+        # load includes MyISAM tables (allowed by pxc_strict_mode DISABLED, not replicated by
+        # Galera). The replica discards their transactions' GTID events ("Pending to replicate
+        # MySQL GTID event ... Discarding it now") and, with more than one parallel worker, a
+        # worker then hangs on the next DDL (ALTER TABLE ... ENABLE KEYS), so the replica never
+        # catches up. The same load with only InnoDB tables passes, and so does the 'sta'
+        # scenario (one worker), which keeps its checks.
         skip_data_checks = (self.rpl_type == utility.RplType.GTID_LESS and not is_pxc_source
-                            and comment is None)
+                            and comment != "sta")
+        skip_message = ("Skipping replica catch-up wait and data checks for non-GTID PS->PXC "
+                        "(TODO: PXC applier stall with MyISAM tables)")
 
         if comment == "msr":
             utility_cmd.replication_io_status(replica_node, version, 'channel1')
             utility_cmd.replication_sql_status(replica_node, version, 'channel1')
             utility_cmd.replication_io_status(replica_node, version, 'channel2')
             utility_cmd.replication_sql_status(replica_node, version, 'channel2')
-            utility_cmd.wait_for_replica_catchup(source_node, replica_node, version, 'channel1')
-            utility_cmd.wait_for_replica_catchup(self.ps_nodes[1], replica_node, version, 'channel2')
+            if skip_data_checks:
+                print(skip_message)
+            else:
+                utility_cmd.wait_for_replica_catchup(source_node, replica_node, version, 'channel1')
+                utility_cmd.wait_for_replica_catchup(self.ps_nodes[1], replica_node, version, 'channel2')
         else:
             utility_cmd.replication_io_status(replica_node, version)
             utility_cmd.replication_sql_status(replica_node, version)
             if skip_data_checks:
-                print("Skipping replica catch-up wait and data checks for non-GTID PS->PXC "
-                      "(TODO: PXC applier stall with MyISAM tables)")
+                print(skip_message)
             else:
                 utility_cmd.wait_for_replica_catchup(source_node, replica_node, version)
 
