@@ -13,6 +13,11 @@ from util import sysbench_run
 from util import utility
 from util import table_checksum
 
+# The 128-table load (12.8M rows, 128 threads) runs at about 2,500 rows/s on the shared QA
+# host, held back by Galera flow control, and slows as it goes: it did not finish within
+# the default 120 min sysbench limit (Dec 15). Allow it twice that.
+SYSBENCH_LOAD_TEST_TIMEOUT = 240 * 60
+
 
 class SysbenchLoadTest(BaseTest):
     def __init__(self, number_of_nodes: int = None):
@@ -34,7 +39,8 @@ class SysbenchLoadTest(BaseTest):
             if thread == 32:
                 sysbench.test_sanity_check(db)
             sysbench.test_sysbench_cleanup(db, thread, thread, SYSBENCH_LOAD_TEST_TABLE_SIZE)
-            sysbench.test_sysbench_load(db, thread, thread, SYSBENCH_LOAD_TEST_TABLE_SIZE)
+            sysbench.test_sysbench_load(db, thread, thread, SYSBENCH_LOAD_TEST_TABLE_SIZE,
+                                        timeout=SYSBENCH_LOAD_TEST_TIMEOUT)
             # A single PS server has nothing to compare with.
             if len(nodes) > 1:
                 # Waits until every node has applied the same write sets: a fixed sleep let
