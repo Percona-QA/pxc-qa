@@ -3,6 +3,7 @@ import atexit
 import json
 import os
 import re
+import signal
 import sys
 
 # Checked before importing the framework: its modules use list[...]
@@ -65,6 +66,9 @@ def _restore_test_logging():
 
 
 atexit.register(_restore_test_logging)
+# The runner stops a timed-out test with SIGTERM. Exit through sys.exit so the
+# atexit handlers still shut the test's nodes down.
+signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
 
 encryption = args.encryption_run
 

@@ -5,10 +5,13 @@
 import os
 import argparse
 import concurrent.futures
+import itertools
 import queue
 import shutil
+import signal
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 
@@ -27,6 +30,23 @@ SUITES = ['sysbench_run', 'loadtest', 'replication', 'correctness', 'ssl', 'upgr
 EXCLUDED_DEFAULT_SUITES = {'loadtest', 'random_qa', 'upgrade'}
 DEFAULT_SUITES = [suite for suite in SUITES if suite not in EXCLUDED_DEFAULT_SUITES]
 GLOBAL_MANIFEST_AND_CONFIG_TESTS = ['encryption_qa.py']
+
+# A test that runs longer than this is killed, so one hung test can't stall the
+# whole run. The longest tests (pxc_upgrade, sysbench_load_test) take about 4 hours.
+DEFAULT_TEST_TIMEOUT_MINUTES = 480
+# Time a timed-out test gets after SIGTERM to shut its nodes down before it and
+# everything it started are killed.
+TEST_TERMINATE_GRACE = 120
+TEST_TIMEOUT_EXIT_CODE = 124
+# Every test runs with this environment variable set to a tag unique to that run.
+# Processes the test starts inherit it, including mysqld, which runs in its own
+# session, so the tag finds whatever the test left behind.
+TEST_TAG_ENV = 'PXC_QA_TEST_TAG'
+_test_tag_counter = itertools.count(1)
+# Tags of the tests running now, so an interrupted run can stop them.
+_active_test_tags = set()
+_active_test_tags_lock = threading.Lock()
+_stop_requested = threading.Event()
 
 # Serializes the stdout+file write pair so concurrent workers can't interleave
 # a single message across the console and the results file.
@@ -159,7 +179,7 @@ def add_suite_test_runs(scriptdir, suites, tc_output, debug):
     log_output("#" * 80, tc_output)
     for suite in suites:
         log_output("Adding tests from " + suite + " suite", tc_output)
-        for file in os.listdir(scriptdir + '/suite/' + suite):
+        for file in sorted(os.listdir(scriptdir + '/suite/' + suite)):
             if file.endswith(".py"):
                 if debug:
                     log_output("Adding test " + scriptdir + '/suite/' + suite + '/' + file, tc_output)
@@ -193,34 +213,102 @@ def get_worker_thread_dir(worker_id=0):
     return workdir
 
 
-def run_test(test_file, suite_name, encryption, tc_output, debug, worker_id=0):
-    cmd = sys.executable + ' ' + test_file
+def find_tagged_processes(tag):
+    """ PIDs of the processes whose environment carries this test tag. """
+    entry = (TEST_TAG_ENV + '=' + tag).encode() + b'\0'
+    pids = []
+    if not os.path.isdir('/proc'):
+        return pids
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            with open('/proc/' + pid + '/environ', 'rb') as environ_file:
+                environ = environ_file.read()
+        except OSError:
+            continue
+        if environ.startswith(entry) or b'\0' + entry in environ:
+            pids.append(int(pid))
+    return pids
+
+
+def kill_tagged_processes(tag, sig=signal.SIGKILL):
+    pids = find_tagged_processes(tag)
+    for pid in pids:
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+    return pids
+
+
+def stop_active_tests():
+    """ Kill every running test and what it started; used when the run is interrupted. """
+    _stop_requested.set()
+    with _active_test_tags_lock:
+        tags = list(_active_test_tags)
+    for tag in tags:
+        kill_tagged_processes(tag)
+
+
+def run_test(test_file, suite_name, encryption, tc_output, debug, worker_id=0, timeout=None):
+    cmd = [sys.executable, test_file]
     if encryption:
-        cmd = cmd + ' -e'
+        cmd.append('-e')
     if debug:
-        cmd = cmd + ' -d'
-    worker_option = ''
+        cmd.append('-d')
     if worker_id > 0:
-        worker_option = '-' + str(worker_id)
-    if worker_option:
-        cmd = cmd + ' ' + worker_option
+        cmd.append('-' + str(worker_id))
+    test_name = suite_name + '.' + os.path.basename(test_file)
     if debug:
-        log_output("Running test : " + cmd, tc_output)
-    start_time = time.monotonic()
-    result = subprocess.call(cmd, shell=True)
-    duration = time.monotonic() - start_time
-    return worker_id, suite_name, os.path.basename(test_file), result, duration
+        log_output("Running test : " + ' '.join(cmd), tc_output)
+    tag = str(os.getpid()) + '-' + str(worker_id) + '-' + str(next(_test_tag_counter))
+    env = dict(os.environ)
+    env[TEST_TAG_ENV] = tag
+    start_time = time.time()
+    with _active_test_tags_lock:
+        _active_test_tags.add(tag)
+    try:
+        process = subprocess.Popen(cmd, env=env, start_new_session=True)
+        try:
+            result = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            log_output('Test ' + test_name + ' timed out after ' + format_duration(timeout) +
+                       ', stopping it', tc_output)
+            # SIGTERM lets the test's exit handlers shut its nodes down cleanly.
+            process.terminate()
+            try:
+                process.wait(timeout=TEST_TERMINATE_GRACE)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            result = TEST_TIMEOUT_EXIT_CODE
+        except KeyboardInterrupt:
+            # The test runs in its own session and didn't get the Ctrl-C.
+            kill_tagged_processes(tag)
+            raise
+        # Anything still carrying the tag was left behind: nodes from a failed
+        # start, or nodes of a test that was killed before its exit handlers ran.
+        leftovers = kill_tagged_processes(tag)
+        if leftovers:
+            log_output('Killed ' + str(len(leftovers)) + ' process(es) left running by ' + test_name +
+                       ': ' + ' '.join(str(pid) for pid in leftovers), tc_output)
+    finally:
+        with _active_test_tags_lock:
+            _active_test_tags.discard(tag)
+    duration = time.time() - start_time
+    return worker_id, suite_name, os.path.basename(test_file), result, duration, start_time
 
 
-def run_worker_tests(worker_id, test_queue, encryption, debug, tc_output, output_lock):
+def run_worker_tests(worker_id, test_queue, encryption, debug, tc_output, output_lock, timeout=None):
     worker_failed = False
-    while True:
+    while not _stop_requested.is_set():
         try:
             test_run = test_queue.get_nowait()
         except queue.Empty:
             break
         try:
-            result = run_test(test_run[0], test_run[1], encryption, tc_output, debug, worker_id)
+            result = run_test(test_run[0], test_run[1], encryption, tc_output, debug, worker_id, timeout)
             with output_lock:
                 worker_failed = handle_test_result(tc_output, *result) or worker_failed
         finally:
@@ -235,7 +323,7 @@ def format_duration(duration):
     return f'{hours:02d}:{minutes:02d}:{seconds:02d}'
 
 
-def handle_test_result(tc_output, worker_id, suite_name, file, result, duration=0):
+def handle_test_result(tc_output, worker_id, suite_name, file, result, duration=0, start_time=None):
     worker = ''
     if worker_id > 0:
         worker = 'w' + str(worker_id) + ' '
@@ -245,15 +333,43 @@ def handle_test_result(tc_output, worker_id, suite_name, file, result, duration=
         output = 'Test ' + f'{test_name:60}' + worker + elapsed + '[Pass]'
     elif result == SKIP_TEST_EXIT_CODE:
         output = 'Test ' + f'{test_name:60}' + worker + elapsed + '[Skipped]'
+    elif result == TEST_TIMEOUT_EXIT_CODE:
+        output = 'Test ' + f'{test_name:60}' + worker + elapsed + '[Fail - timeout]'
     else:
         output = 'Test ' + f'{test_name:60}' + worker + elapsed + '[Fail]'
     log_output(output, tc_output)
     if result != 0 and result != SKIP_TEST_EXIT_CODE:
         workdir = get_worker_thread_dir(worker_id)
         print_failed_test_log(tc_output, workdir, file)
-        os.system('tar -czf ' + workdir + '/failed_logs/' + suite_name + '_' +
-                  file + '.tar.gz ' + workdir + '/log/*')
+        archive_failed_test_logs(workdir, suite_name, file, start_time)
     return result != 0 and result != SKIP_TEST_EXIT_CODE
+
+
+def archive_failed_test_logs(workdir, suite_name, file, start_time=None):
+    """ Archive the logs of a failed test: the files under log/ that the test wrote
+        (changed since it started), and of the per-test logs only its own. Logs that
+        earlier tests left behind in the same directory are not included.
+    """
+    log_dir = workdir + '/log'
+    tests_log_dir = log_dir + '/tests_log'
+    own_test_log = tests_log_dir + '/' + os.path.splitext(file)[0] + '.log'
+    archive = workdir + '/failed_logs/' + suite_name + '_' + file + '.tar.gz'
+    with tarfile.open(archive, 'w:gz') as tar:
+        for root, dirs, files in os.walk(log_dir):
+            dirs.sort()
+            for name in sorted(files):
+                path = os.path.join(root, name)
+                if os.path.dirname(path) == tests_log_dir:
+                    if path != own_test_log:
+                        continue
+                else:
+                    try:
+                        # 2 s slack for file systems with coarse timestamps
+                        if start_time is not None and os.path.getmtime(path) < start_time - 2:
+                            continue
+                    except OSError:
+                        continue
+                tar.add(path, arcname=os.path.relpath(path, workdir))
 
 
 def print_failed_test_log(tc_output, workdir, file, num_lines=10):
@@ -292,7 +408,14 @@ def main():
                         help='This option will enable debug logging')
     parser.add_argument('-w', '--number-of-workers', type=int, default=0,
                         help='Specify number of workers to run the test suite in parallel')
+    parser.add_argument('--test-timeout', type=int, default=DEFAULT_TEST_TIMEOUT_MINUTES,
+                        help='Kill a test that runs longer than this many minutes (default: '
+                             + str(DEFAULT_TEST_TIMEOUT_MINUTES) + ', 0 = no limit)')
     args = parser.parse_args()
+    test_timeout = args.test_timeout * 60 if args.test_timeout > 0 else None
+    # Stop running tests and their servers when the run itself is stopped
+    # (Ctrl-C, or SIGTERM from a CI job abort).
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     encryption = args.encryption_run
     debug = args.debug
     tests = parse_csv_values(args.tests)
@@ -330,27 +453,40 @@ def main():
     log_output("#" * 80 + "\n", tc_output)
 
     any_failed = False
-    if number_of_workers > 0:
-        test_queue = queue.Queue()
-        for test_run in regular_runs:
-            test_queue.put(test_run)
-        output_lock = threading.Lock()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=number_of_workers) as executor:
-            futures = [executor.submit(run_worker_tests, worker_id, test_queue, encryption, debug,
-                                       tc_output, output_lock)
-                       for worker_id in range(1, number_of_workers + 1)]
-            for future in concurrent.futures.as_completed(futures):
-                any_failed = future.result() or any_failed
-    else:
-        for test_run in regular_runs:
-            any_failed = handle_test_result(tc_output, *run_test(test_run[0], test_run[1],
-                                                                 encryption, tc_output, debug)) or any_failed
+    try:
+        if number_of_workers > 0:
+            test_queue = queue.Queue()
+            for test_run in regular_runs:
+                test_queue.put(test_run)
+            output_lock = threading.Lock()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=number_of_workers) as executor:
+                futures = [executor.submit(run_worker_tests, worker_id, test_queue, encryption, debug,
+                                           tc_output, output_lock, test_timeout)
+                           for worker_id in range(1, number_of_workers + 1)]
+                try:
+                    for future in concurrent.futures.as_completed(futures):
+                        any_failed = future.result() or any_failed
+                except KeyboardInterrupt:
+                    # Kill the running tests first, or the executor waits for them on exit.
+                    stop_active_tests()
+                    raise
+        else:
+            for test_run in regular_runs:
+                any_failed = handle_test_result(tc_output, *run_test(test_run[0], test_run[1], encryption,
+                                                                     tc_output, debug,
+                                                                     timeout=test_timeout)) or any_failed
 
-    # Everything else has finished; the worker dirs still exist, so reuse w1 in parallel mode.
-    deferred_worker_id = 1 if number_of_workers > 0 else 0
-    for test_run in deferred_runs:
-        any_failed = handle_test_result(tc_output, *run_test(test_run[0], test_run[1], encryption, tc_output,
-                                                             debug, deferred_worker_id)) or any_failed
+        # Everything else has finished; the worker dirs still exist, so reuse w1 in parallel mode.
+        deferred_worker_id = 1 if number_of_workers > 0 else 0
+        for test_run in deferred_runs:
+            any_failed = handle_test_result(tc_output, *run_test(test_run[0], test_run[1], encryption, tc_output,
+                                                                 debug, deferred_worker_id,
+                                                                 test_timeout)) or any_failed
+    except KeyboardInterrupt:
+        stop_active_tests()
+        log_output('Test run interrupted; stopped the running tests', tc_output)
+        tc_output.close()
+        sys.exit(130)
 
     tc_output.close()
     if os.path.isdir(workdir):
