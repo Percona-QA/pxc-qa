@@ -2,9 +2,8 @@ Random QA script
 -------------
 
 This suite contains standalone stress and option-randomization tests. The helper
-script `util/pxc_util.py` can start a 3-node cluster for manual testing. To
-start a cluster with a custom option such as `--innodb-buffer-pool-size=128M`,
-edit the `start_cluster()` call in `util/pxc_util.py`.
+script `util/pxc_util.py` starts a cluster for manual testing and leaves it
+running (see "Start a cluster manually" below).
 
 Encryption can be enabled with `--encryption-run`. Debug logging uses `--debug`.
 
@@ -25,36 +24,46 @@ python3 qa_framework.py --tests=random_qa.pstress_crash_recovery_qa.py
 python3 qa_framework.py --tests=random_qa.pstress_random_qa.py
 ```
 
-Start a cluster manually with the utility script:
+Start a cluster manually with the utility script. It uses the `workdir`,
+`basedir` and `node` count from `config.ini`, prints a `mysql` command for each
+node and leaves the cluster running:
 
 ```bash
-python3 util/pxc_util.py --start --debug
+python3 util/pxc_util.py --start
+python3 util/pxc_util.py --start --nodes 2 --my-extra="--innodb-buffer-pool-size=128M"
+python3 util/pxc_util.py --start --encryption-run --debug
 ```
+
+Attach `--my-extra` options with `=`, as above. Stop the cluster with:
+
+```bash
+python3 util/pxc_util.py --stop
+```
+
+`qa_framework.py` wipes the workdir and the tests kill the mysqld processes
+that use it, so stop the cluster, or point `workdir` elsewhere, before running
+tests.
 
 Random QA run log
 --------------
 ```
-$ python3 util/pxc_util.py --start --debug
+$ python3 util/pxc_util.py --start --nodes 2 --my-extra="--max-connections=777"
+07:38:50  Startup sanity check                                                                                [ ✓ ]
+07:38:50  Configuration file creation                                                                         [ ✓ ]
+07:44:07  Initializing cluster                                                                                [ ✓ ]
+07:45:10  Verify node startup                                                                                 [ ✓ ]
+07:45:11  Cluster Node recovery is successful                                                                 [ ✓ ]
+07:46:02  Verify node startup                                                                                 [ ✓ ]
+07:46:03  Cluster Node recovery is successful                                                                 [ ✓ ]
+Cluster is running. Connect with:
+	/dev/shm/qa/PXC_tarball/bin/mysql --user=root --socket=/dev/shm/qa/node1/mysql.sock
+	/dev/shm/qa/PXC_tarball/bin/mysql --user=root --socket=/dev/shm/qa/node2/mysql.sock
+Stop it with: python3 /dev/shm/qa/pxc-qa/util/pxc_util.py --stop
 
-13:26:04  Startup sanity check                                                                                [ ✓ ]
-13:26:04  Configuration file creation                                                                         [ ✓ ]
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysqld --no-defaults  --initialize-insecure  --basedir=/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17 --datadir=/dev/shm/qa/node1 > /dev/shm/qa/log/startup1.log 2>&1
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysqld --no-defaults  --initialize-insecure  --basedir=/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17 --datadir=/dev/shm/qa/node2 > /dev/shm/qa/log/startup2.log 2>&1
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysqld --no-defaults  --initialize-insecure  --basedir=/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17 --datadir=/dev/shm/qa/node3 > /dev/shm/qa/log/startup3.log 2>&1
-13:26:10  Initializing cluster                                                                                [ ✓ ]
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysqld --defaults-file=/dev/shm/qa/conf/node1.cnf --datadir=/dev/shm/qa/node1 --basedir=/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17 --innodb-buffer-pool-size=128M  --wsrep-provider=/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/lib/libgalera_smm.so --wsrep-new-cluster --log-error=/dev/shm/qa/log/node1.err > /dev/shm/qa/log/node1.err 2>&1 &
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysql --user=root --socket=/dev/shm/qa/node1/mysql.sock -Bse"delete from mysql.user where user='';" > /dev/null 2>&1
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysqld --defaults-file=/dev/shm/qa/conf/node2.cnf --datadir=/dev/shm/qa/node2 --basedir=/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17 --innodb-buffer-pool-size=128M  --wsrep-provider=/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/lib/libgalera_smm.so --log-error=/dev/shm/qa/log/node2.err > /dev/shm/qa/log/node2.err 2>&1 &
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysql --user=root --socket=/dev/shm/qa/node2/mysql.sock -Bse"delete from mysql.user where user='';" > /dev/null 2>&1
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysqld --defaults-file=/dev/shm/qa/conf/node3.cnf --datadir=/dev/shm/qa/node3 --basedir=/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17 --innodb-buffer-pool-size=128M  --wsrep-provider=/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/lib/libgalera_smm.so --log-error=/dev/shm/qa/log/node3.err > /dev/shm/qa/log/node3.err 2>&1 &
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysql --user=root --socket=/dev/shm/qa/node3/mysql.sock -Bse"delete from mysql.user where user='';" > /dev/null 2>&1
-13:26:57  Cluster startup                                                                                     [ ✓ ]
-13:26:57  Database connection                                                                                 [ ✓ ]
-/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysql --user=root --socket=/dev/shm/qa/node1/mysql.sock -e'drop database if exists test ; create database test ;' > /dev/null 2>&1
-13:26:57  PXC connection string                                                                               [ ✓ ]
-	/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysql --user=root --socket=/dev/shm/qa/node1/mysql.sock
-	/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysql --user=root --socket=/dev/shm/qa/node2/mysql.sock
-	/dev/shm/qa/Percona-XtraDB-Cluster_8.0.26-16.1_Linux.x86_64.glibc2.17/bin/mysql --user=root --socket=/dev/shm/qa/node3/mysql.sock
+$ python3 util/pxc_util.py --stop
+Shutting down node2
+Shutting down node1
+Cluster stopped
 
 
 $ python3 qa_framework.py --tests=random_qa.random_mysqld_option_test.py
