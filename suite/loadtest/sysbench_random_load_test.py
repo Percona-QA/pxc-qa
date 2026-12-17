@@ -43,8 +43,7 @@ class SysbenchRandomLoadTest(BaseTest):
             for thread in threads:
                 sysbench.test_sysbench_oltp_read_write(db, table_count, thread,
                                                        SYSBENCH_RANDOM_LOAD_TABLE_SIZE, SYSBENCH_RANDOM_LOAD_RUN_TIME)
-                time.sleep(5)
-                utility_cmd.test_table_count(nodes[0], nodes[1], db)
+                utility_cmd.check_cluster_consistency(nodes, [db])
 
 
 utility.test_header("PXC sysbench random load test")
