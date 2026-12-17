@@ -265,6 +265,7 @@ def run_test(test_file, suite_name, encryption, tc_output, debug, worker_id=0, t
     tag = str(os.getpid()) + '-' + str(worker_id) + '-' + str(next(_test_tag_counter))
     env = dict(os.environ)
     env[TEST_TAG_ENV] = tag
+    clear_previous_test_logs(get_worker_thread_dir(worker_id))
     start_time = time.time()
     with _active_test_tags_lock:
         _active_test_tags.add(tag)
@@ -297,7 +298,26 @@ def run_test(test_file, suite_name, encryption, tc_output, debug, worker_id=0, t
         with _active_test_tags_lock:
             _active_test_tags.discard(tag)
     duration = time.time() - start_time
-    return worker_id, suite_name, os.path.basename(test_file), result, duration, start_time
+    return worker_id, suite_name, os.path.basename(test_file), result, duration
+
+
+def clear_previous_test_logs(workdir):
+    """ Empty the worker's log/ before a test starts, so it holds only that test's
+        logs. A failed test's logs were archived to failed_logs/ when it finished;
+        tests_log/, which holds every test's own log, is kept.
+    """
+    log_dir = workdir + '/log'
+    for entry in os.listdir(log_dir):
+        if entry == 'tests_log':
+            continue
+        path = os.path.join(log_dir, entry)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
 
 
 def run_worker_tests(worker_id, test_queue, encryption, debug, tc_output, output_lock, timeout=None):
@@ -323,7 +343,7 @@ def format_duration(duration):
     return f'{hours:02d}:{minutes:02d}:{seconds:02d}'
 
 
-def handle_test_result(tc_output, worker_id, suite_name, file, result, duration=0, start_time=None):
+def handle_test_result(tc_output, worker_id, suite_name, file, result, duration=0):
     worker = ''
     if worker_id > 0:
         worker = 'w' + str(worker_id) + ' '
@@ -341,14 +361,13 @@ def handle_test_result(tc_output, worker_id, suite_name, file, result, duration=
     if result != 0 and result != SKIP_TEST_EXIT_CODE:
         workdir = get_worker_thread_dir(worker_id)
         print_failed_test_log(tc_output, workdir, file)
-        archive_failed_test_logs(workdir, suite_name, file, start_time)
+        archive_failed_test_logs(workdir, suite_name, file)
     return result != 0 and result != SKIP_TEST_EXIT_CODE
 
 
-def archive_failed_test_logs(workdir, suite_name, file, start_time=None):
-    """ Archive the logs of a failed test: the files under log/ that the test wrote
-        (changed since it started), and of the per-test logs only its own. Logs that
-        earlier tests left behind in the same directory are not included.
+def archive_failed_test_logs(workdir, suite_name, file):
+    """ Archive the logs of a failed test: log/, which the runner emptied before the
+        test started, and of tests_log/ only the test's own log.
     """
     log_dir = workdir + '/log'
     tests_log_dir = log_dir + '/tests_log'
@@ -359,16 +378,8 @@ def archive_failed_test_logs(workdir, suite_name, file, start_time=None):
             dirs.sort()
             for name in sorted(files):
                 path = os.path.join(root, name)
-                if os.path.dirname(path) == tests_log_dir:
-                    if path != own_test_log:
-                        continue
-                else:
-                    try:
-                        # 2 s slack for file systems with coarse timestamps
-                        if start_time is not None and os.path.getmtime(path) < start_time - 2:
-                            continue
-                    except OSError:
-                        continue
+                if os.path.dirname(path) == tests_log_dir and path != own_test_log:
+                    continue
                 tar.add(path, arcname=os.path.relpath(path, workdir))
 
 
