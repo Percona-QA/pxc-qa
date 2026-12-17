@@ -77,8 +77,10 @@ failed_options = []
 for mysql_option in sample:
     print("Testing mysqld option(s): " + mysql_option)
     random_mysql_option_qa = RandomMySQLDOptionQA()
-    # Start PXC cluster for random mysqld options QA
-    server_startup = pxc_startup.StartCluster(random_mysql_option_qa.get_number_of_nodes(), debug)
+    # Start PXC cluster for random mysqld options QA. Same worker as start_pxc(),
+    # so the sanity check and the cleanup below act on this worker's nodes.
+    server_startup = pxc_startup.StartCluster(random_mysql_option_qa.get_number_of_nodes(), debug,
+                                              worker_id=worker_id)
     server_startup.sanity_check()
     custom_conf_settings = parse_option_line(mysql_option)
     random_mysql_option_qa.start_pxc(custom_conf_settings=custom_conf_settings, terminate_on_startup_failure=False)
