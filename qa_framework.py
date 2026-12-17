@@ -11,6 +11,12 @@ import subprocess
 import sys
 import threading
 import time
+
+# Checked before importing the framework, which needs Python 3.9.
+if sys.version_info < (3, 9):
+    print("\nError! You should use python 3.9 or greater\n")
+    exit(1)
+
 from config import *
 
 workdir = WORKDIR

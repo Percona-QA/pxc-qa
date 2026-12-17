@@ -82,7 +82,8 @@ class SysbenchRun:
                 'user': SYSBENCH_USER,
                 'password': SYSBENCH_PASS}
 
-    def sysbench_load(self, db, tables, threads, table_size, extra_options: str = ""):
+    def sysbench_load(self, db, tables, threads, table_size, extra_options: str = "",
+                      timeout: int = SYSBENCH_RUN_TIMEOUT):
         params = self.get_params("oltp_insert.lua", table_size, tables, threads,
                                  db, "sysbench_prepare.log")
         params['extra_options'] = extra_options
@@ -91,14 +92,15 @@ class SysbenchRun:
                  "--mysql-user={user} --mysql-password={password} --db-driver=mysql "
                  "--mysql-socket={socket} {extra_options} prepare > {log-file}").format(**params)
 
-        return self.execute_sysbench_query(query, log_file=params['log-file'])
+        return self.execute_sysbench_query(query, log_file=params['log-file'], timeout=timeout)
 
     def test_sysbench_load(self, db, tables=SYSBENCH_TABLE_COUNT, threads=SYSBENCH_THREADS,
                            table_size=SYSBENCH_NORMAL_TABLE_SIZE, use_load_table_size: bool = False,
-                           ignore_timeout: bool = False):
+                           ignore_timeout: bool = False, timeout: int = SYSBENCH_RUN_TIMEOUT):
+        """ timeout: seconds before sysbench is killed and the load fails. """
         if use_load_table_size:
             table_size = SYSBENCH_LOAD_TEST_TABLE_SIZE
-        result = self.sysbench_load(db, tables, threads, table_size)
+        result = self.sysbench_load(db, tables, threads, table_size, timeout=timeout)
         self.__utility_cmd.check_testcase(result, "Sysbench data load with threads " + str(threads), not ignore_timeout)
 
     def sysbench_ts_encryption(self, db, threads):
@@ -361,7 +363,8 @@ class SysbenchRun:
         print("Last " + str(len(tail)) + " lines of " + log_file + ":")
         print(''.join(tail).rstrip())
 
-    def execute_sysbench_query(self, query, background: bool = False, log_file=None):
+    def execute_sysbench_query(self, query, background: bool = False, log_file=None,
+                               timeout: int = SYSBENCH_RUN_TIMEOUT):
         full_cmd = EXPORT_LUA_PATH + "; exec " + query.strip()
         if self.__debug == 'YES':
             print(full_cmd)
@@ -380,14 +383,14 @@ class SysbenchRun:
         process = subprocess.Popen(full_cmd, shell=True, start_new_session=True, stderr=subprocess.STDOUT)
 
         try:
-            returncode = process.wait(timeout=SYSBENCH_RUN_TIMEOUT)
+            returncode = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(os.getpgid(process.pid), signal.SIGKILL)
             except ProcessLookupError:
                 pass
             process.wait()
-            print("Timeout! sysbench run timed out after " + str(SYSBENCH_RUN_TIMEOUT / 60) + " minutes")
+            print("Timeout! sysbench run timed out after " + str(timeout / 60) + " minutes")
             return 1
         if returncode != 0:
             print("ERROR!: sysbench run is failed")

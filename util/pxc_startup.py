@@ -10,8 +10,6 @@ import subprocess
 import shutil
 import time
 
-from distutils.spawn import find_executable
-
 from util import sanity, utility, sysbench_run
 from util import db_connection
 from config import *
@@ -178,8 +176,8 @@ class StartCluster:
         self.__workdir = get_workdir(worker_id)
         if not os.path.exists( self.__workdir):
             os.mkdir(self.__workdir)
-        if Version is not None:
-            set_base_dir(server_version)
+        # None selects BASEDIR, so a default cluster doesn't inherit another one's base dir.
+        set_base_dir(server_version)
         self.__is_wsrep_cluster = is_wsrep_cluster
         self.__workdir_custom_cnf = os.path.join(self.__workdir, 'conf', 'custom.cnf')
         self.__workdir_encryption_cnf = os.path.join(self.__workdir, 'conf', 'encryption.cnf')
@@ -191,7 +189,11 @@ class StartCluster:
     def add_conf(self, option_values: dict):
         cnf_name = open(self.__workdir_custom_cnf, 'a+')
         for opt in option_values:
-            cnf_name.write(opt + '=' + option_values[opt] + '\n')
+            # A value of None writes a bare option (e.g. "relay-log").
+            if option_values[opt] is None:
+                cnf_name.write(opt + '\n')
+            else:
+                cnf_name.write(opt + '=' + option_values[opt] + '\n')
         cnf_name.close()
 
     def kill_mysqld(self):
@@ -332,7 +334,7 @@ class StartCluster:
             using --initialize-insecure option for
             passwordless authentication.
         """
-        result = ""
+        result = 0
         if init_extra is None:
             init_extra = ''
         # This is for encryption testing. Encryption features are not fully supported
@@ -371,13 +373,18 @@ class StartCluster:
             if self.__debug == 'YES':
                 print(initialize_node)
             run_query = subprocess.call(initialize_node, shell=True, stderr=subprocess.DEVNULL)
-            result = ("{}".format(run_query))
+            if run_query != 0:
+                # Keep the first failure: a later node's success mustn't hide it.
+                print("Node" + str(i) + " initialization failed with exit code " + str(run_query)
+                      + ", see " + initialize_log)
+                if result == 0:
+                    result = run_query
             if encryption and not sys_table_encrypt:
                 if int(version) >= int("080024"):
                     setup_local_keyring(self.__worker_id, i)
 
         utility_cmd = utility.Utility(self.__debug)
-        utility_cmd.check_testcase(int(result), "Initializing cluster")
+        utility_cmd.check_testcase(result, "Initializing cluster")
 
     def start_cluster(self, my_extra=None, terminate_on_startup_failure: bool = True):
         """ Method to start the cluster nodes. This method
@@ -401,7 +408,9 @@ class StartCluster:
                        ' --wsrep-provider=' + base_dir + '/lib/libgalera_smm.so')
             if i == 1:
                 startup = startup + ' --wsrep-new-cluster'
-            startup = startup + ' --log-error=' + err_log + ' > ' + err_log + ' 2>&1'
+            # Append, so a restart (which reruns this script) keeps the log from
+            # before it - e.g. the lead-up to a crash in crash-recovery tests.
+            startup = startup + ' --log-error=' + err_log + ' >> ' + err_log + ' 2>&1'
 
             save_startup = 'echo "' + startup + '" > ' + startup_script
             os.system(save_startup)
@@ -435,14 +444,18 @@ class StartCluster:
         return pxc_nodes
 
     @staticmethod
-    def join_new_node(donor: DbConnection, joiner_node_number: int, basedir: str = base_dir, debug: str = 'NO',
+    def join_new_node(donor: DbConnection, joiner_node_number: int, basedir: str = None, debug: str = 'NO',
                       encryption: bool = False, sst_extra_conf: dict = None,
                       node_sync_timeout: int = DEFAULT_SERVER_UP_TIMEOUT, started_nodes: list = None):
         """ Start a new node that joins the donor's cluster and wait for it to sync.
             started_nodes: the caller's node list; the joiner is added to it as soon as it is
             started, so the caller's exit-time shutdown stops it even if the startup or sync
             check fails and exits.
+            basedir: the joiner's binaries; default the current base_dir (read at call time, not
+            at import, so set_base_dir() applies).
         """
+        if basedir is None:
+            basedir = base_dir
         is_source_wsrep_cluster = donor.is_wsrep_cluster()
         worker_id = donor.get_worker_id()
         joiner_node_cnf = node_conf(worker_id, joiner_node_number)
@@ -480,7 +493,7 @@ class StartCluster:
                   + str(sst_port_no) + "|' " + joiner_node_cnf)
         os.system("sed -i  '0,/^[ \\t]*server_id[ \\t]*=.*$/s|"
                   "^[ \\t]*server_id[ \\t]*=.*$|server_id="
-                  "14|' " + joiner_node_cnf)
+                  + str(10 + joiner_node_number) + "|' " + joiner_node_cnf)
         if is_source_wsrep_cluster and int(utility.Utility.version_check(basedir)) > int("050700"):
             cmd = (
                 "sed -i '/^[[:space:]]*wsrep_sst_method.*/a\\\n"
@@ -499,6 +512,8 @@ class StartCluster:
         os.system(create_upgrade_startup)
         os.system("sed -i 's#node" + str(donor_node_num) +
                   "#node" + str(joiner_node_number) + "#g' " + startup_script)
+        # node1's script bootstraps a new cluster; a joiner must join the donor's instead.
+        os.system("sed -i 's#[ ]*--wsrep-new-cluster##g' " + startup_script)
         os.system("rm -rf " + joiner_data_dir)
         os.mkdir(joiner_data_dir)
         if encryption:
@@ -511,7 +526,7 @@ class StartCluster:
         joiner = db_connection.DbConnection(user=user, socket=node_socket(worker_id, joiner_node_number),
                                             node_num=joiner_node_number, data_dir=joiner_data_dir,
                                             conf_file=joiner_node_cnf, err_log=node_err_log(worker_id, joiner_node_number),
-                                            base_dir=base_dir, startup_script=startup_script, debug=debug, worker_id=worker_id,
+                                            base_dir=basedir, startup_script=startup_script, debug=debug, worker_id=worker_id,
                                             is_wsrep_cluster=utility.is_wsrep_cluster_build(basedir))
         utility_cmd = utility.Utility(debug)
         utility_cmd.restart_cluster_node(joiner)
@@ -591,6 +606,9 @@ class StartCluster:
                            ' --wsrep-provider=' + higher_version_basedir + '/lib/libgalera_smm.so --datadir='
                            + node.get_data_dir() + ' --basedir=' + higher_version_basedir + ' --log-error=' +
                            node.get_error_log() + ' >> ' + node.get_error_log() + ' 2>&1')
+            # Save it, so a later restart_cluster_node() starts the upgraded binary, not the old one.
+            with open(node.get_startup_script(), 'w') as script:
+                script.write(startup_cmd + '\n')
             utility_cmd.check_testcase(0, "Starting cluster node with upgraded version")
         else:
             startup_cmd = (higher_version_basedir + '/bin/mysqld --defaults-file=' + node_cnf +
@@ -610,7 +628,7 @@ class StartCluster:
         node.set_is_wsrep_cluster(utility.is_wsrep_cluster_build(higher_version_basedir))
         utility_cmd.wait_for_wsrep_status(node, node_sync_timeout)
         if int(version) < int("080000"):
-            upgrade_cmd = (higher_version_basedir + '/bin/mysql_upgrade -uroot --socket=' + node.get_socket() + ' > '
+            upgrade_cmd = (higher_version_basedir + '/bin/mysql_upgrade -uroot --socket=' + node.get_socket() + ' >> '
                            + node.get_error_log() + ' 2>&1')
             if debug == 'YES':
                 print(upgrade_cmd)
@@ -641,7 +659,7 @@ class StartCluster:
             cleanup backup directory
         """
         # Check xtrabackup installation
-        if find_executable('xtrabackup') is None:
+        if shutil.which('xtrabackup') is None:
             print('\tERROR! Percona Xtrabackup is not installed.')
             exit(1)
 
