@@ -59,8 +59,7 @@ class WSREPProviderRandomTest(BaseTest):
             utility_cmd.wait_for_wsrep_status(self.node2)
 
             wsrep_provider_option = base_wsrep_provider_option
-            time.sleep(5)
-            utility_cmd.test_table_count(self.node1, self.node2, db)
+            utility_cmd.check_cluster_consistency(self.pxc_nodes, [db])
             self.shutdown_nodes()
 
 

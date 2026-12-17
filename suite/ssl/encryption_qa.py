@@ -118,7 +118,7 @@ class EncryptionTest(BaseTest):
 
             # Checksum for tables in test DB for 8.0.
             if int(version) >= int("080000"):
-                utility_cmd.test_table_count(self.node1, self.node2, db)
+                utility_cmd.check_cluster_consistency(self.pxc_nodes, [db])
 
             self.shutdown_nodes()
         print("Successfully tested six combinations")

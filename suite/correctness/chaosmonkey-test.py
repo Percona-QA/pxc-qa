@@ -58,6 +58,4 @@ utility.test_header("PXC ChaosMonkey Style test")
 chaosmonkey_qa = ChaosMonkeyQA()
 chaosmonkey_qa.start_pxc()
 chaosmonkey_qa.multi_recovery_test()
-time.sleep(10)
-for chaos_node in chaosmonkey_qa.pxc_nodes[1:]:
-    utility_cmd.test_table_count(chaosmonkey_qa.node1, chaos_node, db)
+utility_cmd.check_cluster_consistency(chaosmonkey_qa.pxc_nodes, [db])
