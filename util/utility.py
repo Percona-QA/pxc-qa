@@ -348,17 +348,25 @@ class Utility:
             self.wait_for_wsrep_status(node)
             self.wait_for_cluster_size(node, expected_size)
 
-    def wait_for_cluster_apply(self, nodes: list[DbConnection], timeout: int = 300):
+    def wait_for_cluster_apply(self, nodes: list[DbConnection], stall_timeout: int = 300,
+                               max_wait: int = 3600):
         """ Wait until all nodes have committed the same last write set, so a
             table checksum doesn't race with a write set still being applied.
-            Expects no load to be running.
+            Expects no load to be running. Keeps waiting while the nodes make
+            progress (a backlog of large TOI DDL can take many minutes to apply),
+            and gives up after stall_timeout seconds without progress or after
+            max_wait seconds in all.
         """
         last_committed = []
         start_time = time.time()
-        while time.time() < start_time + timeout:
+        last_progress_time = start_time
+        while time.time() < start_time + max_wait and time.time() < last_progress_time + stall_timeout:
+            previous = last_committed
             last_committed = [int(self.wsrep_status(node, 'wsrep_last_committed')) for node in nodes]
             if len(set(last_committed)) == 1:
                 break
+            if last_committed != previous:
+                last_progress_time = time.time()
             time.sleep(1)
         if len(set(last_committed)) != 1:
             print("wsrep_last_committed differs between nodes: " + str(last_committed))
