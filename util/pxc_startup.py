@@ -440,6 +440,8 @@ class StartCluster:
             # gcomm layer aborting it first (Galera's default is ~30s).
             utility_cmd.wait_for_wsrep_status(node)
         if result != 0:
+            # The caller gets no nodes to shut down, so stop the ones started here.
+            self.kill_mysqld()
             return []
         return pxc_nodes
 
