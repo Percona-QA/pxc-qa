@@ -74,12 +74,9 @@ class PXCUpgrade(BaseTest):
         sysbench_node = sysbench_run.SysbenchRun(self.node1, debug, workdir)
         sysbench_node.test_sysbench_oltp_read_write('sbtest', SYSBENCH_TABLE_COUNT, SYSBENCH_THREADS,
                                                     SYSBENCH_NORMAL_TABLE_SIZE, 100)
-        time.sleep(15)
 
-        utility_cmd.test_table_count(self.node1, self.node2, 'sbtest')
-        utility_cmd.test_table_count(self.node1, self.node2, 'db_galera')
-        utility_cmd.test_table_count(self.node1, self.node2, 'db_transactions')
-        utility_cmd.test_table_count(self.node1, self.node2, 'db_partitioning')
+        utility_cmd.check_cluster_consistency(self.pxc_nodes, ['sbtest', 'db_galera', 'db_transactions',
+                                                               'db_partitioning'])
 
         self.shutdown_nodes()
         self.shutdown_nodes(self.ps_nodes)
