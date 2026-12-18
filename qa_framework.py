@@ -32,8 +32,9 @@ DEFAULT_SUITES = [suite for suite in SUITES if suite not in EXCLUDED_DEFAULT_SUI
 GLOBAL_MANIFEST_AND_CONFIG_TESTS = ['encryption_qa.py']
 
 # A test that runs longer than this is killed, so one hung test can't stall the
-# whole run. The longest tests (pxc_upgrade, sysbench_load_test) take about 4 hours.
-DEFAULT_TEST_TIMEOUT_MINUTES = 480
+# whole run. encryption_qa can take about 9 hours on a busy host, pxc_upgrade and
+# sysbench_load_test about 4.
+DEFAULT_TEST_TIMEOUT_MINUTES = 720
 # Time a timed-out test gets after SIGTERM to shut its nodes down before it and
 # everything it started are killed.
 TEST_TERMINATE_GRACE = 120
