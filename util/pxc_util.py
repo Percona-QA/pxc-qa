@@ -31,8 +31,15 @@ def start_cluster(number_of_nodes: int, my_extra: str, encryption: bool, debug: 
     cluster.sanity_check()
     cluster.create_config('encryption' if encryption else 'none')
     cluster.initialize_cluster(encryption=encryption)
-    nodes = cluster.start_cluster(my_extra, terminate_on_startup_failure=False)
+    # A node that starts but doesn't sync makes start_cluster() exit, and nothing
+    # else here stops the nodes already started, so stop them on any way out.
+    try:
+        nodes = cluster.start_cluster(my_extra, terminate_on_startup_failure=False)
+    except BaseException:
+        cluster.kill_mysqld()
+        raise
     if len(nodes) != number_of_nodes:
+        cluster.kill_mysqld()
         print('Could not start the cluster; check the error logs in ' + os.path.join(WORKDIR, 'log'))
         sys.exit(1)
     print('Cluster is running. Connect with:')
@@ -54,14 +61,23 @@ def stop_cluster(debug: str):
         print('No cluster nodes running in ' + WORKDIR)
         return
     mysqladmin = pxc_startup.base_dir + '/bin/mysqladmin'
+    # One deadline for the whole stop, so a node that hangs in shutdown can't hold
+    # off the kill below.
+    deadline = time.time() + STOP_TIMEOUT
     # Shut down the last node first so node1, which bootstrapped the cluster, goes last.
     for conf in reversed(running):
         node_number = int(os.path.basename(conf)[len('node'):-len('.cnf')])
         socket = pxc_startup.node_socket(0, node_number)
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            break
         print('Shutting down node' + str(node_number))
-        subprocess.run([mysqladmin, '--user=' + USER, '--socket=' + socket, 'shutdown'],
-                       capture_output=debug != 'YES')
-    deadline = time.time() + STOP_TIMEOUT
+        try:
+            subprocess.run([mysqladmin, '--user=' + USER, '--socket=' + socket, 'shutdown'],
+                           capture_output=debug != 'YES', timeout=remaining)
+        except subprocess.TimeoutExpired:
+            print('Shutdown of node' + str(node_number) + ' did not return in time')
+            break
     while running_node_confs(conf_files) and time.time() < deadline:
         time.sleep(1)
     if running_node_confs(conf_files):

@@ -39,14 +39,18 @@ DEFAULT_TEST_TIMEOUT_MINUTES = 720
 # everything it started are killed.
 TEST_TERMINATE_GRACE = 120
 TEST_TIMEOUT_EXIT_CODE = 124
+TEST_INTERRUPTED_EXIT_CODE = 130
 # Every test runs with this environment variable set to a tag unique to that run.
 # Processes the test starts inherit it, including mysqld, which runs in its own
 # session, so the tag finds whatever the test left behind.
 TEST_TAG_ENV = 'PXC_QA_TEST_TAG'
 _test_tag_counter = itertools.count(1)
-# Tags of the tests running now, so an interrupted run can stop them.
-_active_test_tags = set()
-_active_test_tags_lock = threading.Lock()
+# The tests running now ({tag: process}), so an interrupted run can stop them.
+# A test is launched and registered, and a stop is requested, under the same
+# lock: a test either starts before stop_active_tests() takes its snapshot (and
+# is in it), or sees the stop and doesn't start.
+_active_tests = {}
+_active_tests_lock = threading.Lock()
 _stop_requested = threading.Event()
 
 # Serializes the stdout+file write pair so concurrent workers can't interleave
@@ -243,13 +247,37 @@ def kill_tagged_processes(tag, sig=signal.SIGKILL):
     return pids
 
 
+def stop_tests(tests):
+    """ Stop tests, given as (tag, process) pairs: SIGTERM each test process so its
+        exit handlers can shut its nodes down and restore shared files, give them
+        TEST_TERMINATE_GRACE seconds together, then SIGKILL the tests and anything
+        still carrying their tags. A second interrupt skips the rest of the grace.
+    """
+    try:
+        for _, process in tests:
+            if process.poll() is None:
+                process.terminate()
+        deadline = time.time() + TEST_TERMINATE_GRACE
+        for _, process in tests:
+            try:
+                process.wait(timeout=max(0, deadline - time.time()))
+            except subprocess.TimeoutExpired:
+                pass
+    finally:
+        for tag, process in tests:
+            if process.poll() is None:
+                process.kill()
+            kill_tagged_processes(tag)
+
+
 def stop_active_tests():
-    """ Kill every running test and what it started; used when the run is interrupted. """
-    _stop_requested.set()
-    with _active_test_tags_lock:
-        tags = list(_active_test_tags)
-    for tag in tags:
-        kill_tagged_processes(tag)
+    """ Stop every running test and what it started, and keep new ones from
+        starting; used when the run is interrupted.
+    """
+    with _active_tests_lock:
+        _stop_requested.set()
+        tests = list(_active_tests.items())
+    stop_tests(tests)
 
 
 def run_test(test_file, suite_name, encryption, tc_output, debug, worker_id=0, timeout=None):
@@ -268,27 +296,26 @@ def run_test(test_file, suite_name, encryption, tc_output, debug, worker_id=0, t
     env[TEST_TAG_ENV] = tag
     clear_previous_test_logs(get_worker_thread_dir(worker_id))
     start_time = time.time()
-    with _active_test_tags_lock:
-        _active_test_tags.add(tag)
-    try:
+    with _active_tests_lock:
+        if _stop_requested.is_set():
+            return None
         process = subprocess.Popen(cmd, env=env, start_new_session=True)
+        _active_tests[tag] = process
+    try:
         try:
             result = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             log_output('Test ' + test_name + ' timed out after ' + format_duration(timeout) +
                        ', stopping it', tc_output)
-            # SIGTERM lets the test's exit handlers shut its nodes down cleanly.
-            process.terminate()
-            try:
-                process.wait(timeout=TEST_TERMINATE_GRACE)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            stop_tests([(tag, process)])
             result = TEST_TIMEOUT_EXIT_CODE
         except KeyboardInterrupt:
             # The test runs in its own session and didn't get the Ctrl-C.
-            kill_tagged_processes(tag)
+            stop_tests([(tag, process)])
             raise
+        if _stop_requested.is_set():
+            # stop_active_tests() stopped it.
+            result = TEST_INTERRUPTED_EXIT_CODE
         # Anything still carrying the tag was left behind: nodes from a failed
         # start, or nodes of a test that was killed before its exit handlers ran.
         leftovers = kill_tagged_processes(tag)
@@ -296,8 +323,8 @@ def run_test(test_file, suite_name, encryption, tc_output, debug, worker_id=0, t
             log_output('Killed ' + str(len(leftovers)) + ' process(es) left running by ' + test_name +
                        ': ' + ' '.join(str(pid) for pid in leftovers), tc_output)
     finally:
-        with _active_test_tags_lock:
-            _active_test_tags.discard(tag)
+        with _active_tests_lock:
+            _active_tests.pop(tag, None)
     duration = time.time() - start_time
     return worker_id, suite_name, os.path.basename(test_file), result, duration
 
@@ -330,6 +357,8 @@ def run_worker_tests(worker_id, test_queue, encryption, debug, tc_output, output
             break
         try:
             result = run_test(test_run[0], test_run[1], encryption, tc_output, debug, worker_id, timeout)
+            if result is None:
+                break
             with output_lock:
                 worker_failed = handle_test_result(tc_output, *result) or worker_failed
         finally:
@@ -356,6 +385,8 @@ def handle_test_result(tc_output, worker_id, suite_name, file, result, duration=
         output = 'Test ' + f'{test_name:60}' + worker + elapsed + '[Skipped]'
     elif result == TEST_TIMEOUT_EXIT_CODE:
         output = 'Test ' + f'{test_name:60}' + worker + elapsed + '[Fail - timeout]'
+    elif result == TEST_INTERRUPTED_EXIT_CODE:
+        output = 'Test ' + f'{test_name:60}' + worker + elapsed + '[Interrupted]'
     else:
         output = 'Test ' + f'{test_name:60}' + worker + elapsed + '[Fail]'
     log_output(output, tc_output)
@@ -479,7 +510,7 @@ def main():
                     for future in concurrent.futures.as_completed(futures):
                         any_failed = future.result() or any_failed
                 except KeyboardInterrupt:
-                    # Kill the running tests first, or the executor waits for them on exit.
+                    # Stop the running tests first, or the executor waits for them on exit.
                     stop_active_tests()
                     raise
         else:
