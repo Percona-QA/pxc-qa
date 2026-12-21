@@ -1,8 +1,13 @@
 import configparser
+import os
+import sys
 
-# Reading initial configuration
+# Reading initial configuration. config.ini lives next to this file, so the
+# framework and the tests can be run from any directory.
+CONFIG_FILE = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'config.ini')
 config = configparser.ConfigParser()
-config.read('config.ini')
+if not config.read(CONFIG_FILE):
+    sys.exit('Could not read the configuration file ' + CONFIG_FILE)
 
 WORKDIR = config['config']['workdir']
 BASEDIR = config['config']['basedir']

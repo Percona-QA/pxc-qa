@@ -39,12 +39,12 @@ class RQGDataGen:
             self.__node.execute_queries(queries)
 
         # Checking RQG module
-        os.chdir(rand_gen_dir)
         if not os.path.exists(module):
             print(module + ' does not exist in RQG')
             exit(1)
-        # Run RQG
-        for file in os.listdir(module):
+        # Run RQG. gendata.pl runs from the RQG directory (it loads its
+        # modules relative to it); the test's own working directory is left alone.
+        for file in sorted(os.listdir(module)):
             if file.endswith(".zz"):
                 rqg_command = "perl " + gen_data_pl + \
                               " --dsn=dbi:mysql:host=127.0.0.1:port=" \
@@ -54,7 +54,7 @@ class RQGDataGen:
                 if self.debug == 'YES':
                     print(rqg_command)
                 try:
-                    result = subprocess.call(rqg_command, shell=True, timeout=RQG_RUN_TIMEOUT)
+                    result = subprocess.call(rqg_command, shell=True, timeout=RQG_RUN_TIMEOUT, cwd=rand_gen_dir)
                 except subprocess.TimeoutExpired:
                     print("RQG data load (DB: " + db + ") timed out after "
                           + str(RQG_RUN_TIMEOUT) + " seconds")

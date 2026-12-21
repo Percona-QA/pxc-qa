@@ -494,10 +494,9 @@ class Utility:
                   " failed on launch with exit code " + str(result))
         self.check_testcase(result, "Starting/Restarting Cluster Node" + str(node.get_node_number()))
 
-    def startup_check(self, node: DbConnection, terminate_on_startup_failure: bool = True):
-        """ This method will check the node
-            startup status.
-        """
+    def startup_check(self, node: DbConnection, terminate_on_startup_failure: bool = True,
+                      timeout: int = DEFAULT_SERVER_UP_TIMEOUT):
+        """ Wait up to timeout seconds for the node to accept connections. """
         dbconnection_status = -1
         start_time = time.time()
         while True:
@@ -505,7 +504,7 @@ class Utility:
             dbconnection_status = int(node.connection_check(False))
             if dbconnection_status == 0:
                 break
-            if time.time() > start_time + DEFAULT_SERVER_UP_TIMEOUT:
+            if time.time() > start_time + timeout:
                 print("Timeout while starting/restarting cluster node" + str(node.get_node_number()))
                 break
         self.check_testcase(dbconnection_status, "Verify node startup", terminate_on_startup_failure)

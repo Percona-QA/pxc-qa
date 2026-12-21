@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import atexit
 import os
 import sys
 import itertools
@@ -118,14 +117,19 @@ class EncryptionTest(BaseTest):
 
             # Checksum for tables in test DB for 8.0.
             if int(version) >= int("080000"):
-                utility_cmd.test_table_count(self.node1, self.node2, db)
+                utility_cmd.check_cluster_consistency(self.pxc_nodes, [db])
 
             self.shutdown_nodes()
         print("Successfully tested six combinations")
 
 
 utility.test_header("PXC Encryption test")
-# Registered before any cluster starts, so it also runs when a check exits early.
-atexit.register(restore_global_keyring_files, snapshot_global_keyring_files())
-encryption_test = EncryptionTest()
-encryption_test.encryption_qa()
+# Restored in finally, not atexit: it then runs when a check exits early or the
+# runner stops the test (SIGTERM -> sys.exit), and before the atexit node shutdown,
+# which can outlast the runner's grace period.
+saved_keyring_files = snapshot_global_keyring_files()
+try:
+    encryption_test = EncryptionTest()
+    encryption_test.encryption_qa()
+finally:
+    restore_global_keyring_files(saved_keyring_files)

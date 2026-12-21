@@ -28,6 +28,9 @@ ps_node_keyring_file_name = 'psnode' + '{node_number}' + '_' + comp_name
 higher_version_basedir = PXC_UPPER_BASE
 lower_base_dir = PXC_LOWER_BASE
 DEFAULT_SERVER_UP_TIMEOUT = 600
+# A server started on a higher version upgrades its data dictionary and system
+# tables first; 8.4 -> 9.7 on a debug build under load takes 9-10+ minutes.
+UPGRADE_SERVER_UP_TIMEOUT = 1800
 
 cwd = os.path.dirname(os.path.realpath(__file__))
 parent_dir = os.path.normpath(os.path.join(cwd, '../'))
@@ -440,13 +443,16 @@ class StartCluster:
             # gcomm layer aborting it first (Galera's default is ~30s).
             utility_cmd.wait_for_wsrep_status(node)
         if result != 0:
+            # The caller gets no nodes to shut down, so stop the ones started here.
+            self.kill_mysqld()
             return []
         return pxc_nodes
 
     @staticmethod
     def join_new_node(donor: DbConnection, joiner_node_number: int, basedir: str = None, debug: str = 'NO',
                       encryption: bool = False, sst_extra_conf: dict = None,
-                      node_sync_timeout: int = DEFAULT_SERVER_UP_TIMEOUT, started_nodes: list = None):
+                      node_sync_timeout: int = DEFAULT_SERVER_UP_TIMEOUT, started_nodes: list = None,
+                      server_up_timeout: int = DEFAULT_SERVER_UP_TIMEOUT):
         """ Start a new node that joins the donor's cluster and wait for it to sync.
             started_nodes: the caller's node list; the joiner is added to it as soon as it is
             started, so the caller's exit-time shutdown stops it even if the startup or sync
@@ -532,7 +538,7 @@ class StartCluster:
         utility_cmd.restart_cluster_node(joiner)
         if started_nodes is not None:
             started_nodes.append(joiner)
-        utility_cmd.startup_check(joiner)
+        utility_cmd.startup_check(joiner, timeout=server_up_timeout)
         utility_cmd.wait_for_wsrep_status(joiner, node_sync_timeout)
 
         return joiner
@@ -542,7 +548,8 @@ class StartCluster:
                                sst_extra_conf: dict = None, node_sync_timeout: int = DEFAULT_SERVER_UP_TIMEOUT,
                                started_nodes: list = None):
         return StartCluster.join_new_node(donor, joiner_node_number, higher_version_basedir, debug, encryption,
-                                          sst_extra_conf, node_sync_timeout, started_nodes)
+                                          sst_extra_conf, node_sync_timeout, started_nodes,
+                                          server_up_timeout=UPGRADE_SERVER_UP_TIMEOUT)
 
     @staticmethod
     def upgrade_pxc_node(node: DbConnection, debug, node_to_add_load: DbConnection = None, config_replace: dict = None,
@@ -624,7 +631,7 @@ class StartCluster:
                   + str(launch_result))
             utility_cmd.check_testcase(launch_result, "Starting cluster node with upgraded version")
             return
-        utility_cmd.startup_check(node)
+        utility_cmd.startup_check(node, timeout=UPGRADE_SERVER_UP_TIMEOUT)
         node.set_is_wsrep_cluster(utility.is_wsrep_cluster_build(higher_version_basedir))
         utility_cmd.wait_for_wsrep_status(node, node_sync_timeout)
         if int(version) < int("080000"):

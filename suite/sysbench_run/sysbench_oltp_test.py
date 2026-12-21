@@ -33,9 +33,8 @@ class SysbenchOLTPTest(BaseTest):
         for thread in threads:
             sysbench.test_sanity_check(db)
             sysbench.sysbench_custom_oltp_load(db, 5, thread)
-            time.sleep(5)
             if len(nodes) > 1:
-                utility_cmd.test_table_count(nodes[0], nodes[1], db)
+                utility_cmd.check_cluster_consistency(nodes, [db])
 
 
 db = 'test'
